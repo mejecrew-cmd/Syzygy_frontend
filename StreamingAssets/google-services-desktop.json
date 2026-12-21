@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "903743600059",
+    "project_id": "projecthrr-6e2b7",
+    "storage_bucket": "projecthrr-6e2b7.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:903743600059:android:4f7289b6554d8980ae409e",
+        "android_client_info": {
+          "package_name": "com.mejeworks.hrr"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "903743600059-jho7k98rh28dh1fn1j32i91h0eop13jk.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.mejeworks.hrr",
+            "certificate_hash": "1b76ca23c4703490856bbe64f6a049bb686b6301"
+          }
+        },
+        {
+          "client_id": "903743600059-oiifqtfmaojo2ih3pnpra78hc6f6e595.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.mejeworks.hrr",
+            "certificate_hash": "a84b8effd998efe4063bb329a824109890da0770"
+          }
+        },
+        {
+          "client_id": "903743600059-k7sghjoisum216e0qvsonf601f19tv8u.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyADwpJ9mJTYUz7BoOqeDkgRzryl8mbPtGk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "903743600059-k7sghjoisum216e0qvsonf601f19tv8u.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

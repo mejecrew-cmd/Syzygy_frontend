@@ -1,0 +1,311 @@
+<linker>
+  <assembly fullname="Coffee.UIEffect, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="Coffee.UIEffects.UIEffect" preserve="all" />
+    <type fullname="Coffee.UIEffectInternal.MinMax01" preserve="nothing" serialized="true" />
+  </assembly>
+  <assembly fullname="Coffee.UIParticle, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="Coffee.UIExtensions.UIParticle" preserve="all" />
+  </assembly>
+  <assembly fullname="DOTweenPro.Scripts, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="DG.Tweening.DOTweenAnimation" preserve="all" />
+  </assembly>
+  <assembly fullname="MergeIt.Core, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="MergeIt.Core.Configs.Elements.FieldElementIconComponent" preserve="all" />
+    <type fullname="MergeIt.Core.Helpers.AspectBoxFitter" preserve="all" />
+    <type fullname="MergeIt.Core.Helpers.SafeAreaHandler" preserve="all" />
+    <type fullname="MergeIt.Core.Services.OptionalLocalizeStringEvent" preserve="all" />
+    <type fullname="MergeIt.Core.UI.Components.ContentButtonView" preserve="all" />
+    <type fullname="MergeIt.Core.UI.Components.ShowMenuSlideController" preserve="all" />
+    <type fullname="MergeIt.Core.UI.PassthroughClickHandler" preserve="all" />
+    <type fullname="MergeIt.Core.Data.DialogueRow" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Core.MVP.ListViewBase`2" preserve="nothing" serialized="true" />
+  </assembly>
+  <assembly fullname="MergeIt.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="MergeIt.Game.Field.FieldCellComponent" preserve="all" />
+    <type fullname="MergeIt.Game.Field.FieldView" preserve="all" />
+    <type fullname="MergeIt.Game.HUD.CooldownSkipHudVisibility" preserve="all" />
+    <type fullname="MergeIt.Game.HUD.WindowHudVisibility" preserve="all" />
+    <type fullname="MergeIt.Game.PicturePuzzleGameMode.PicturePuzzleCellView" preserve="all" />
+    <type fullname="MergeIt.Game.PicturePuzzleGameMode.PicturePuzzleGameMode" preserve="all" />
+    <type fullname="MergeIt.Game.PicturePuzzleGameMode.PicturePuzzlePieceView" preserve="all" />
+    <type fullname="MergeIt.Game.PicturePuzzleGameMode.PicturePuzzleView" preserve="all" />
+    <type fullname="MergeIt.Game.Recipes.RecipeAcquiredPopup" preserve="all" />
+    <type fullname="MergeIt.Game.Recipes.RecipeBookItemView" preserve="all" />
+    <type fullname="MergeIt.Game.Recipes.RecipeBookLayout" preserve="all" />
+    <type fullname="MergeIt.Game.Recipes.RecipeBookPanel" preserve="all" />
+    <type fullname="MergeIt.Game.RewardDisplay.RewardIconCatalog" preserve="all" />
+    <type fullname="MergeIt.Game.RewardDisplay.RewardItemView" preserve="all" />
+    <type fullname="MergeIt.Game.RewardDisplay.RewardListView" preserve="all" />
+    <type fullname="MergeIt.Game.TopPanel.ScrollInteractionState" preserve="all" />
+    <type fullname="MergeIt.Game.UI.ContentLaunchButton" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneColorClip" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneDriftClip" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneFadeClip" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneNodeDialogueClip" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneNodeShakeClip" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneNodeUvClip" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneNodeView" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutscenePopClip" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneRevealClip" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneRotateClip" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneSlideClip" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneStopMarker" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneTimelinePlayer" preserve="all" />
+    <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneTrack" preserve="all" />
+    <type fullname="MergeIt.Game.UI.FieldFullFeedbackView" preserve="all" />
+    <type fullname="MergeIt.Game.UI.FieldPanel" preserve="all" />
+    <type fullname="MergeIt.Game.UI.InfoPanel.ElementCombinerInfo" preserve="all" />
+    <type fullname="MergeIt.Game.UI.InfoPanel.ElementCommonInfo" preserve="all" />
+    <type fullname="MergeIt.Game.UI.InfoPanel.ElementInfoPanelComponent" preserve="all" />
+    <type fullname="MergeIt.Game.UI.InfoPanel.ElementOpenInfo" preserve="all" />
+    <type fullname="MergeIt.Game.UI.InfoPanel.ElementSellInfo" preserve="all" />
+    <type fullname="MergeIt.Game.UI.InfoPanel.ElementSpeedUpChargingInfo" preserve="all" />
+    <type fullname="MergeIt.Game.UI.InfoPanel.ElementSpeedUpOpeningInfo" preserve="all" />
+    <type fullname="MergeIt.Game.UI.InfoPanel.ElementSplitInfo" preserve="all" />
+    <type fullname="MergeIt.Game.UI.InfoPanel.ElementUnlockInfo" preserve="all" />
+    <type fullname="MergeIt.Game.UI.InventoryPanel.ElementInventoryPanelComponent" preserve="all" />
+    <type fullname="MergeIt.Game.UI.LobbyPanel" preserve="all" />
+    <type fullname="MergeIt.Game.UI.LogoPanel" preserve="all" />
+    <type fullname="MergeIt.Game.UI.StageButtonView" preserve="all" />
+    <type fullname="MergeIt.Game.UI.StageEvolutionStepView" preserve="all" />
+    <type fullname="MergeIt.Game.UI.StageSelectPanel" preserve="all" />
+    <type fullname="MergeIt.Game.UI.TitlePanel" preserve="all" />
+    <type fullname="MergeIt.Game.UI.UvFlowBackground" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Attendance.AttendanceStepItemView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Attendance.AttendanceWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.CardGacha.CardGachaResultItem" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.CardGacha.CardGachaWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.CharacterOutfit.CharacterOutfitItem" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.CharacterOutfit.CharacterOutfitWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Collection.CardCollectionWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Collection.CardDetailWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Collection.CollectionEntryCardItemView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Collection.CollectionRowCardItemView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Collection.ElementCollectionTapItemView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Collection.ElementCollectionWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Collection.ElementItemListView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Collection.ElementItemView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Cutscene.CutsceneWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Dialogue.DialogueListItem" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Dialogue.DialogueWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.ElementInfo.ElementFoodInfoItem" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.ElementInfo.ElementFoodInfoWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.ElementInfo.ElementInfoItemsPanelComponent" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.ElementInfo.ElementInfoRecipeItem" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.ElementInfo.ElementInfoWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.GameMode.GameModeWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.GameSetting.GameSettingWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Inventory.ElementInventoryWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Inventory.ElementInventoryWindowItemComponent" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Inventory.ElementInventoryWindowPaidCellComponent" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Message.MessageWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.RefillCurrency.RefillCurrencyWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.SeasonPass.SeasonPassMissionItemView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.SeasonPass.SeasonPassRewardItemView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.SeasonPass.SeasonPassView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.SeasonPass.SeasonPassWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Shop.ItemShopWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Shop.ShopCategorySectionView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Shop.ShopContentView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Shop.ShopItemView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Shop.ShopPackageItemView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.StoryArchive.StoryArchiveGroupItemView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.StoryArchive.StoryArchiveQuestItemView" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.StoryArchive.StoryArchiveWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.Video.VideoWindow" preserve="all" />
+    <type fullname="MergeIt.Game.Windows.WindowBackgroundBlur" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.CharacterOutfitView" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.HouseDollyFloors" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.HouseDollyPreview" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.IsometricRoomDrag" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.IsometricRoomGrid" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.IsometricRoomItem" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.IsometricRoomLight" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.RoomDecoFootprint" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.RoomDecoItemCell" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.RoomDecoPanel" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.RoomDecoPointerSurface" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.WorldAreaAmbientMotion" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.WorldAreaController" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.WorldAreaDoorFeedback" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.WorldAreaHouseEntrance" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.WorldAreaRoom" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.WorldCameraViewportFitter" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.WorldMealTable" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.WorldObjectButton" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.WorldAreaCameraSettings" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.WorldArea.HouseDollyFloors/CameraSettings" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.WorldArea.HouseDollyFloors/View" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.WorldArea.WorldMealTable/Dish" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.Windows.Dialogue.DialogueListItem/NDescriptionSetting" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.Windows.Dialogue.DialogueListItem/NImageSetting" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.Windows.Dialogue.DialogueListItem/NSetting" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.Windows.Dialogue.DialogueWindow/NCommonSetting" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.Windows.Dialogue.DialogueWindow/NNormalTypeSetting" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.UI.WakeUpPopup" preserve="nothing" serialized="true" />
+  </assembly>
+  <assembly fullname="MergeIt.Utils, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="MergeIt.Core.Helpers.SlicedFilledImage" preserve="all" />
+  </assembly>
+  <assembly fullname="ParticleImage, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="AssetKits.ParticleImage.ParticleImage" preserve="all" />
+    <type fullname="AssetKits.ParticleImage.Burst" preserve="nothing" serialized="true" />
+    <type fullname="AssetKits.ParticleImage.Module" preserve="nothing" serialized="true" />
+    <type fullname="AssetKits.ParticleImage.SeparatedMinMaxCurve" preserve="nothing" serialized="true" />
+    <type fullname="AssetKits.ParticleImage.SpeedRange" preserve="nothing" serialized="true" />
+  </assembly>
+  <assembly fullname="Unity.Addressables, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null" preserve="all">
+    <type fullname="UnityEngine.AddressableAssets.Addressables" preserve="all" />
+  </assembly>
+  <assembly fullname="Unity.RenderPipelines.Universal.2D.Runtime, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="UnityEngine.Rendering.Universal.Light2D" preserve="all" />
+  </assembly>
+  <assembly fullname="Unity.ResourceManager, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null" preserve="all">
+    <type fullname="UnityEngine.ResourceManagement.ResourceProviders.AssetBundleProvider" preserve="all" />
+    <type fullname="UnityEngine.ResourceManagement.ResourceProviders.BundledAssetProvider" preserve="all" />
+    <type fullname="UnityEngine.ResourceManagement.ResourceProviders.InstanceProvider" preserve="all" />
+    <type fullname="UnityEngine.ResourceManagement.ResourceProviders.SceneProvider" preserve="all" />
+  </assembly>
+  <assembly fullname="Unity.TextMeshPro, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="TMPro.TextMeshProUGUI" preserve="all" />
+    <type fullname="TMPro.TMP_Dropdown" preserve="all" />
+    <type fullname="TMPro.TMP_FontAsset" preserve="all" />
+    <type fullname="TMPro.VertexGradient" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.FaceInfo_Legacy" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.FontAssetCreationSettings" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.KerningTable" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_FontFeatureTable" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_FontWeightPair" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_Dropdown/DropdownEvent" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_Dropdown/OptionData" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_Dropdown/OptionDataList" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.LigatureSubstitutionRecord" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_Character" preserve="nothing" serialized="true" />
+  </assembly>
+  <assembly fullname="Unity.Timeline, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="UnityEngine.Timeline.GroupTrack" preserve="all" />
+    <type fullname="UnityEngine.Timeline.MarkerTrack" preserve="all" />
+    <type fullname="UnityEngine.Timeline.TimelineAsset" preserve="all" />
+    <type fullname="UnityEngine.Timeline.MarkerList" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Timeline.TimelineAsset/EditorSettings" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Timeline.TimelineClip" preserve="nothing" serialized="true" />
+  </assembly>
+  <assembly fullname="UnityEngine.AudioModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="UnityEngine.AudioClip" preserve="all" />
+    <type fullname="UnityEngine.AudioSource" preserve="all" />
+  </assembly>
+  <assembly fullname="UnityEngine.CoreModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="UnityEngine.GameObject" preserve="all" />
+    <type fullname="UnityEngine.Material" preserve="all" />
+    <type fullname="UnityEngine.MeshFilter" preserve="all" />
+    <type fullname="UnityEngine.MeshRenderer" preserve="all" />
+    <type fullname="UnityEngine.Object" preserve="all" />
+    <type fullname="UnityEngine.RectTransform" preserve="all" />
+    <type fullname="UnityEngine.Rendering.SortingGroup" preserve="all" />
+    <type fullname="UnityEngine.Shader" preserve="all" />
+    <type fullname="UnityEngine.Sprite" preserve="all" />
+    <type fullname="UnityEngine.SpriteRenderer" preserve="all" />
+    <type fullname="UnityEngine.TextAsset" preserve="all" />
+    <type fullname="UnityEngine.Texture2D" preserve="all" />
+    <type fullname="UnityEngine.Transform" preserve="all" />
+    <type fullname="UnityEngine.Events.PersistentCallGroup" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.RectOffset" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Events.UnityEvent" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Events.ArgumentCache" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Events.PersistentListenerMode" preserve="nothing" serialized="true" />
+  </assembly>
+  <assembly fullname="UnityEngine.DirectorModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="UnityEngine.Playables.PlayableDirector" preserve="all" />
+  </assembly>
+  <assembly fullname="UnityEngine.ParticleSystemModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="UnityEngine.ParticleSystem" preserve="all" />
+    <type fullname="UnityEngine.ParticleSystemRenderer" preserve="all" />
+    <type fullname="UnityEngine.ParticleSystem/MinMaxCurve" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.ParticleSystem/MinMaxGradient" preserve="nothing" serialized="true" />
+  </assembly>
+  <assembly fullname="UnityEngine.Physics2DModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="UnityEngine.BoxCollider2D" preserve="all" />
+    <type fullname="UnityEngine.PolygonCollider2D" preserve="all" />
+  </assembly>
+  <assembly fullname="UnityEngine.TextRenderingModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="UnityEngine.Font" preserve="all" />
+  </assembly>
+  <assembly fullname="UnityEngine.UI, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="UnityEngine.UI.AspectRatioFitter" preserve="all" />
+    <type fullname="UnityEngine.UI.Button" preserve="all" />
+    <type fullname="UnityEngine.UI.CanvasScaler" preserve="all" />
+    <type fullname="UnityEngine.UI.ContentSizeFitter" preserve="all" />
+    <type fullname="UnityEngine.UI.GraphicRaycaster" preserve="all" />
+    <type fullname="UnityEngine.UI.GridLayoutGroup" preserve="all" />
+    <type fullname="UnityEngine.UI.HorizontalLayoutGroup" preserve="all" />
+    <type fullname="UnityEngine.UI.Image" preserve="all" />
+    <type fullname="UnityEngine.UI.LayoutElement" preserve="all" />
+    <type fullname="UnityEngine.UI.Mask" preserve="all" />
+    <type fullname="UnityEngine.UI.Outline" preserve="all" />
+    <type fullname="UnityEngine.UI.RawImage" preserve="all" />
+    <type fullname="UnityEngine.UI.RectMask2D" preserve="all" />
+    <type fullname="UnityEngine.UI.Scrollbar" preserve="all" />
+    <type fullname="UnityEngine.UI.ScrollRect" preserve="all" />
+    <type fullname="UnityEngine.UI.Slider" preserve="all" />
+    <type fullname="UnityEngine.UI.Toggle" preserve="all" />
+    <type fullname="UnityEngine.UI.VerticalLayoutGroup" preserve="all" />
+    <type fullname="UnityEngine.UI.AnimationTriggers" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UI.Button/ButtonClickedEvent" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UI.ColorBlock" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UI.MaskableGraphic/CullStateChangedEvent" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UI.Navigation" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UI.ScrollRect/ScrollRectEvent" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UI.SpriteState" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UI.Slider/SliderEvent" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UI.Toggle/ToggleEvent" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UI.Scrollbar/ScrollEvent" preserve="nothing" serialized="true" />
+  </assembly>
+  <assembly fullname="UnityEngine.UIElementsModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="UnityEngine.UIElements.PanelSettings" preserve="all" />
+    <type fullname="UnityEngine.UIElements.StyleSheet" preserve="all" />
+    <type fullname="UnityEngine.UIElements.ThemeStyleSheet" preserve="all" />
+    <type fullname="UnityEngine.UIElements.UIDocument" preserve="all" />
+    <type fullname="UnityEngine.UIElements.VisualTreeAsset" preserve="all" />
+    <type fullname="UnityEngine.UIElements.Button/UxmlFactory" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.Button/UxmlSerializedData" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.DynamicAtlasSettings" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.Label/UxmlFactory" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.Label/UxmlSerializedData" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.StyleComplexSelector" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.StyleProperty" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.StyleRule" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.StyleSelector" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.StyleSelectorPart" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.StyleSheet/ImportStruct" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.StyleSheets.Dimension" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.StyleSheets.ScalableImage" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.StyleValueHandle" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.UxmlRootElementFactory" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.VisualElement/UxmlFactory" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.VisualElement/UxmlSerializedData" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.UIElements.VisualElementAsset" preserve="nothing" serialized="true" />
+  </assembly>
+  <assembly fullname="UnityEngine.UIModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="UnityEngine.Canvas" preserve="all" />
+    <type fullname="UnityEngine.CanvasGroup" preserve="all" />
+    <type fullname="UnityEngine.CanvasRenderer" preserve="all" />
+  </assembly>
+  <assembly fullname="UnityEngine.VideoModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="UnityEngine.Video.VideoPlayer" preserve="all" />
+  </assembly>
+  <assembly fullname="Unity.Localization">
+    <type fullname="UnityEngine.Localization.Events.UnityEventString" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Localization.LocalizedString" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Localization.Tables.TableEntryReference" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Localization.Tables.TableReference" preserve="nothing" serialized="true" />
+  </assembly>
+  <assembly fullname="UnityEngine.TextCoreFontEngineModule">
+    <type fullname="UnityEngine.TextCore.FaceInfo" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.TextCore.Glyph" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.TextCore.GlyphMetrics" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.TextCore.GlyphRect" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.TextCore.LowLevel.GlyphAdjustmentRecord" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.TextCore.LowLevel.GlyphPairAdjustmentRecord" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.TextCore.LowLevel.GlyphValueRecord" preserve="nothing" serialized="true" />
+  </assembly>
+</linker>

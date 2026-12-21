@@ -1,0 +1,68 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background-color: black;
+}
+
+body {
+  height: 100dvh;
+}
+
+/* Unity draws both the portrait viewport and the surrounding SceneBackground. */
+#unity-container {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+#unity-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  touch-action: none;
+}
+
+#loading {
+  position: absolute;
+  top: 50%;
+  left: 20%;
+  width: 60%;
+  height: 6px;
+  accent-color: white;
+}
+
+#messages {
+  position: absolute;
+  inset: 0 0 auto;
+  max-height: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: white;
+  background: #351918eb;
+  font: 14px/1.5 sans-serif;
+}
+#messages > div { padding: 12px; }
+
+#controls {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 6px;
+}
+#fullscreen {
+  border: 1px solid #ffffff55;
+  border-radius: 8px;
+  padding: 9px;
+  color: white;
+  background: #0008;
+  line-height: 0;
+  cursor: pointer;
+}
+/* Keep the fullscreen button entirely outside the playable area. */
+@media (max-width: calc(56.25vh + 120px)) {
+  #fullscreen { display: none; }
+}
