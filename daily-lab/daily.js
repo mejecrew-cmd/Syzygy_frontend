@@ -118,9 +118,10 @@ async function sync() {
         }
     }
     absorb(fresh);
+    if(page==='day')await loadAgenda();
 }
 function fail(status) {
-    state=null; opened.clear(); current='';selected=null;
+    state=null; agenda=null; opened.clear(); current='';selected=null;
     if(sheet.open)sheet.close();
     app.removeAttribute('data-revision');
     $('#count').textContent='';$('#revision').textContent='';
@@ -170,6 +171,7 @@ async function run(action='',args={}) {
 // Serialize against the account revision, re-reading on conflicts. No tab IDs are persisted.
 async function leaveOnHide() {
     hidden=true;
+    if(flight)flight();
     if(busy)await pending;
     if(!state)return;
     let rev=state.revision;
@@ -352,6 +354,7 @@ function mealPanel(){
     ${b.afterCutoff?'<p class="note">입장이 마감됐어요. 이 창에서 계속 준비할 수 있어요. 창을 닫거나 새로고침하면 다시 들어올 수 없어요.</p>':''}
     <div class="layout"><section class="panel work">
     <div class="row"><h2>오늘의 주문</h2><span class="tag">${served} / ${b.orders.length}접시</span></div>
+    ${total(b.reservedDishes)?`<small class="note">조리 공간을 위해 남은 완성품 ${total(b.reservedDishes)}개를 이 식사판에 따로 두었어요. 식사가 끝나면 재료함으로 돌아가요.</small>`:''}
     <div class="orders">${orderButtons(b)}</div>
     <div class="row"><h3>${esc(r.name)}</h3>${button('recipeInfo','레시피','','link')}</div>
     <div class="steps">${r.steps.map((s,i)=>`<span class="${b.cells.includes(s)?'on':''}">${i}단계 <b>${b.cells.filter(id=>id===s).length}</b></span>`).join('')}</div>
@@ -361,15 +364,176 @@ function mealPanel(){
     ${button('mealFinish','함께 먹기','','primary full',served===b.orders.length)}
     </section>${field()}</div>`;
 }
+// The schedule is read from the authenticated server. Displaying the page never creates a stamp.
+const dayLabels={wake:'깨우기',...times,bedtime:'재우기'};
+const dayHours={wake:'05–09시',breakfast:'07–11시',lunch:'10–15시',dinner:'17–21시',bedtime:'21–24시'};
+let agenda=null, flight=null;
+async function loadAgenda(){
+    // Wake and sleep reads can settle an elapsed round. Read rewards after both.
+    const [wake,sleep]=await Promise.all([request(null,'/daily/wake'),request(null,'/daily/sleep')]);
+    const rewards=await request(null,'/daily/rewards');
+    const day=state.meal.windows[0].day;
+    if(sleep.day!==day||!Array.isArray(wake.results)||!Array.isArray(sleep.pending)||
+        !Array.isArray(rewards.stamps)||!Array.isArray(rewards.boxes)||!Array.isArray(rewards.fullDays))throw new Error('OFFLINE');
+    agenda={wake,sleep,rewards,day};
+}
+function claimList(){
+    const {rewards:r}=agenda;
+    return [
+        ...r.stamps.filter(x=>x.claimedAt==null).map(x=>({action:'stamp',day:x.day,slot:x.slot})),
+        ...r.fullDays.filter(x=>x.claimedAt==null).map(x=>({action:'five',day:x.day})),
+        ...r.boxes.filter(x=>x.ready).map(x=>({action:'sun',cycle:x.cycle,threshold:x.threshold}))
+    ];
+}
+function claimButton(label,cmd,active){
+    const i=claimList().findIndex(x=>JSON.stringify(x)===JSON.stringify(cmd));
+    return button('pay',label,i,active&&i>=0?'primary':'',active&&i>=0);
+}
+function dayPanel(){
+    if(!agenda)return '<section class="panel">일과를 다시 확인해 주세요.</section>';
+    const {day,wake,sleep,rewards:r}=agenda;
+    const stamps=r.stamps.filter(x=>x.day===day), five=r.fullDays.find(x=>x.day===day);
+    const rows=Object.keys(dayLabels).map(k=>{
+        const stamp=stamps.find(x=>x.slot===k), w=state.meal.windows.find(x=>x.slot===k);
+        let status,action='';
+        if(k==='wake'){
+            const today=wake.day===day;
+            status=!today?'예정':wake.complete?'완료':wake.pending?'진행':!wake.open?'마감':wake.entered?'진행':'시작 가능';
+            if(wake.open&&today&&!wake.entered)action=button('wakeEnter','시작','','primary');
+        }else if(w){
+            const live=opened.has(w.mealId);
+            status=w.completed?'완료':live?'진행':w.canEnter?(w.started?'진행':'시작 가능'):state.serverTime<w.opensAt?'예정':w.open?'진행':'마감';
+            if(live)action=button('resume','계속',w.mealId,'primary');
+            else if(w.canEnter)action=button('mealEnter',w.started?'계속':'입장',k,'primary');
+        }else{
+            status=sleep.completed?'완료':sleep.started?'진행':sleep.open?'시작 가능':'예정';
+            if(sleep.canEnter&&!sleep.started)action=button('sleepEnter','시작','','primary');
+        }
+        const pay=stamp?claimButton(stamp.claimedAt==null?stamp.amount+'D 받기':'받음',{action:'stamp',day,slot:k},stamp.claimedAt==null):'';
+        return `<div class="phase" data-slot="${k}"><div><strong>${dayLabels[k]}</strong><small>${dayHours[k]} · ${status}</small></div>${action}${pay}</div>`;
+    }).join('');
+    const others=r.stamps.filter(x=>x.day!==day&&x.claimedAt==null).map(x=>
+        `<div class="row line"><span>${esc(x.day)} · ${esc(dayLabels[x.slot])}</span>${claimButton(x.amount+'D 받기',{action:'stamp',day:x.day,slot:x.slot},true)}</div>`).join('')+
+        r.fullDays.filter(x=>x.day!==day&&x.claimedAt==null).map(x=>
+        `<div class="row line"><span>${esc(x.day)} · 다섯 칸</span>${claimButton(x.amount+'D 받기',{action:'five',day:x.day},true)}</div>`).join('');
+    const boxes=r.boxes.map(x=>`<div class="row line"><div>${x.cycle===r.cycle?'':esc(x.cycle)+'회차 · '}태양 ${x.threshold}개</div>
+       ${claimButton(x.claimedAt!=null?'받음':x.ready?x.amount+'D 받기':x.amount+'D 잠김',{action:'sun',cycle:x.cycle,threshold:x.threshold},x.ready)}</div>`).join('');
+    const next=r.boxes.find(x=>x.cycle===r.cycle&&x.threshold>r.gauge);
+    const missing=next?('다음 상자까지 태양 '+(next.threshold-r.gauge)+'개'):'20개 상자를 열면 다음 회차가 시작돼요.';
+    const nights=sleep.pending.map(x=>`<div class="row line"><div><strong>잠자리 준비</strong><small>${esc(x.day)} · 읽기와 별개예요.</small></div>${button('sleepClose','함께 잠들기',x.day,'primary')}</div>`).join('');
+    const doors=wake.day===day&&wake.entered?`<section class="panel work"><h3>기상 · ${wake.results.length}/5명</h3>
+        <p>5초 동안 토닥여서 마지막 순간에 하트를 초록 구간에 맞춰 주세요.</p>
+        <div class="doors">${Object.keys(members).map(m=>{
+            const result=wake.results.find(v=>v.ae===m);
+            const caption=result?'+'+result.affection:wake.pending?.ae===m?'판정 중':wake.open?'깨우기':'마감';
+            return button('wakeStart',member(m)+esc(who(m))+'<small>'+esc(caption)+'</small>',m,'',wake.open&&!wake.pending&&!result);
+        }).join('')}</div>${wake.pending?'<small>진행 중인 판정은 종료 후 다시 불러오세요.</small>':''}</section>`:'';
+    return `<div class="layout day"><div class="stack"><section class="panel work">
+       <div class="row"><div><small>${esc(day)} · 가입 시간대</small><h2>오늘의 일과</h2></div><span class="tag">도장 ${stamps.length} / 5</span></div>
+       <div>${rows}</div>${nights}
+       <div class="row line"><strong>다섯 칸 보너스</strong>${claimButton(!five?'잠김':five.claimedAt!=null?'받음':five.amount+'D 받기',{action:'five',day},!!five&&five.claimedAt==null)}</div>
+       <small>활동을 시작하면 도장을 찍고, 완료하면 태양을 모아요.</small>
+       </section>${doors}</div>
+       <section class="panel work"><div class="feature">${icon('sun')}<div><small>아침해 · ${r.cycle}회차</small><h3>태양 ${r.gauge} / 20</h3><p>${missing}</p></div></div>
+       <progress aria-label="아침해" max="20" value="${r.gauge}"></progress>
+       <div>${boxes}</div>${others?'<h3>지난 보상</h3>'+others:''}
+       ${button('payAll','현재 받을 수 있는 보상 모두 받기 · '+claimList().length,'','primary full',claimList().length>0)}
+       <small>수령 요청 후 서버 기록을 다시 확인해요. 새로 열린 상자는 다음에 받을 수 있어요.</small></section></div>`;
+}
+// Only this tab keeps taps. Send elapsed milliseconds, never a locally awarded score.
+function wakeGame(view,id){
+    const a=view?.pending;
+    if(!a||a.requestId!==id||a.left)return;
+    const start=performance.now()-Math.max(0,view.serverTime-a.startedAt);
+    const duration=a.deadline-a.startedAt;
+    const {min,max,step,fall,start:initial}=a.profile;
+    const taps=[];
+    let pos=initial,last=0,animation,done=false;
+    const clock=()=>Math.max(0,Math.floor(performance.now()-start));
+    const at=ms=>Math.max(0,pos-(ms-last)*fall/1000);
+    popup(who(a.ae)+' 깨우기',`<p>마지막 순간에 하트를 초록 구간에 맞춰 주세요.</p>
+      <div class="wave"><div id="good"></div><span id="heart">♥</span></div>
+      <button type="button" id="pat" class="primary full">토닥이기 · <span id="seconds"></span></button>
+      <p>도중에 닫거나 다른 앱으로 이동하면 이번 도전은 실패로 기록돼요.</p>`);
+    const heart=$('#heart'),pat=$('#pat'),seconds=$('#seconds'),good=$('#good');
+    good.style.left=min*100+'%';good.style.width=(max-min)*100+'%';
+    function stop(left){
+        if(done)return;
+        done=true;cancelAnimationFrame(animation);
+        sheet.removeEventListener('close',exit);
+        document.removeEventListener('visibilitychange',visibility);
+        window.removeEventListener('pagehide',exit);
+        flight=null;
+        if(sheet.open)sheet.close();
+        const body={action:left?'leave':'finish',day:view.day,attemptId:a.attemptId,...(left?{}:{taps})};
+        if(hidden)return request(body,'/daily/wake').catch(()=>{});
+        return doDay('wake',[body]);
+    }
+    function exit(){stop(clock()<duration);}
+    function visibility(){if(document.hidden)exit();}
+    function tick(){
+        const ms=clock();
+        if(ms>=duration){stop(false);return;}
+        seconds.textContent=((duration-ms)/1000).toFixed(1)+'초';
+        heart.style.left=at(ms)*100+'%';
+        animation=requestAnimationFrame(tick);
+    }
+    pat.addEventListener('click',()=>{
+        const ms=clock();
+        if(ms>=duration||done||taps.length>=500)return;
+        taps.push(ms);
+        pos=Math.min(1,at(ms)+step);last=ms;
+    });
+    sheet.addEventListener('close',exit);
+    document.addEventListener('visibilitychange',visibility);
+    window.addEventListener('pagehide',exit);
+    flight=exit;
+    tick();
+    if(document.hidden||hidden)exit();
+}
+async function doDay(route,commands){
+    if(busy||hidden||!agenda||!commands.length||commands.includes(undefined))return;
+    lock(true);
+    const cmd=commands[0];
+    pending=(async()=>{
+        let err='';
+        try{
+            for(const body of commands){
+                await request(body,'/daily/'+route);
+            }
+        }catch(e){err=e.message;}
+        try{
+            if(err==='AUTH')return fail(err);
+            // Re-read on loss or partial batch. Do not replay an ambiguous new entry across a day change.
+            await sync();
+            if(hidden)return;
+            render();
+            if(err)toast(message[err]??'서버 기록을 다시 불러왔어요. 남은 항목을 확인해 주세요.');
+            else if(route==='rewards')toast('수령 기록을 확인했어요.');
+            else if(cmd.action==='finish'){
+                const r=agenda.wake.results.find(v=>v.attemptId===cmd.attemptId);
+                if(r)popup(who(r.ae)+' 기상',`<div class="feature">${member(r.ae)}<div><h3>${r.success?'성공!':'잠에서 깼어요.'}</h3>
+                  <p>애정도 +${r.affection} · ${agenda.wake.results.length}/5명 기상</p></div></div>${button('dismiss','확인','','primary full')}`);
+            }else if(cmd.action==='close')toast('함께 잠들었어요. 시작한 날의 완료 기록을 확인하세요.');
+        }catch(e){fail(e.message);}
+        finally{
+            lock(false);
+            if(state&&cmd.action==='start'&&hidden&&agenda?.wake?.pending?.requestId===cmd.requestId)request({action:'leave',day:cmd.day,attemptId:agenda.wake.pending.attemptId},'/daily/wake').catch(()=>{});
+            if(state&&!hidden&&cmd.action==='start'&&agenda?.wake?.pending?.requestId===cmd.requestId)wakeGame(agenda.wake,cmd.requestId);
+        }
+    })();
+    return pending;
+}
 function render(){
     if(!state)return;
     $('#count').textContent=total(state.stock)+total(state.meal.carry);
     $('[data-action=stock]').disabled=false;
     $('#revision').textContent=`서버 응답 ${time(state.serverTime)} · 저장 번호 ${state.revision}`;
-    const nav=button('tab',icon('sprout')+'텃밭','garden','',true,`aria-pressed="${garden()}"`)+button('tab',icon('dish')+'식사 준비','meal','',true,`aria-pressed="${!garden()}"`);
+    const nav=button('tab',icon('sprout')+'텃밭','garden','',true,`aria-pressed="${garden()}"`)+button('tab',icon('dish')+'식사 준비','meal','',true,`aria-pressed="${page==='meal'}"`)+
+        button('tab',icon('sun')+'일과','day','',true,`aria-pressed="${page==='day'}"`);
     app.innerHTML=`<div class="bar"><nav aria-label="플레이 모드">${nav}</nav><small>누적 수령 ${state.harvested}개</small></div>`+
-      (garden()?gardenPanel():board()?mealPanel():mealList());
-    app.dataset.revision=state.revision;app.dataset.screen=garden()?'C095':board()?'C021':'C025';
+      (page==='day'?dayPanel():garden()?gardenPanel():board()?mealPanel():mealList());
+    app.dataset.revision=state.revision;app.dataset.screen=page==='day'?'day':garden()?'C095':board()?'C021':'C025';
 }
 function stock(){
     const basic=Object.entries(state.stock).filter(([,n])=>n>0).map(([k,n])=>[mat(k),n]);
@@ -411,12 +575,22 @@ async function checkLeave(){
 function act(el) {
     if(busy||hidden||el.disabled)return;
     const {action:a,value:v}=el.dataset;
+    if(flight&&a!=='dismiss')return;
     if(a==='refresh')return run();
     if(a==='dismiss')return sheet.close();
     if(!state)return;
     const p=gardenPlot();
     switch(a) {
-    case 'tab':page=v;selected=null;render();break;
+    case 'tab':
+        page=v;selected=null;
+        if(v==='day')return run();
+        render();break;
+    case 'wakeEnter':return doDay('wake',[{action:'enter'}]);
+    case 'wakeStart':return doDay('wake',[{action:'start',ae:v,day:agenda.day,requestId:crypto.randomUUID()}]);
+    case 'sleepEnter':return doDay('sleep',[{action:'enter'}]);
+    case 'sleepClose':return doDay('sleep',[{action:'close',day:v}]);
+    case 'pay':return doDay('rewards',[claimList()[Number(v)]]);
+    case 'payAll':return doDay('rewards',claimList());
     case 'plot':plotAt(v);break;
     case 'preview':preview=v;plotAt(plot);break;
     case 'target':draft=v;render();$('#recipe').focus();break;
