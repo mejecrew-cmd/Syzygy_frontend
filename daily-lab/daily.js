@@ -489,9 +489,19 @@ function harvestBoxPanel() {
     if(!b||!Number.isSafeInteger(b.required)||b.required<=0||
         !Number.isSafeInteger(state.harvested)||state.harvested<0||
         b.earned!==Math.floor(state.harvested/b.required)||b.carried!==state.harvested%b.required)return '';
+    const status=state.boxStatus;
+    const valid=status&&Number.isSafeInteger(status.opened)&&Number.isSafeInteger(status.remaining)&&
+        status.opened>=0&&status.remaining>=0&&status.opened+status.remaining===b.earned;
+    const last=valid&&status.last;
+    const result=last&&last.box===status.opened?
+        `<span data-box-result>최근 ${last.box}번 · ${last.card?esc(last.card):esc(last.diamonds)+'D'}${last.exhausted?' · 지급 가능 카드 없음':''}</span>`:'';
+    const controls=valid&&status.enabled===true?
+        `<small>시험용 상자 · 남은 수량 ${status.remaining}개</small>
+         ${status.remaining?button('openHarvestBox','상자 1개 열기',status.opened+1,'primary'):''}`:
+        '<small>무료 수확물을 재료함에 담으면 쌓여요. 상자 열기는 준비 중이에요.</small>';
     return `<div class="lesson" data-harvest-boxes role="status"><b>누적 콩방울 상자 ${b.earned}개</b>
       <span>다음 상자까지 ${b.required-b.carried}개 · ${b.carried}/${b.required}</span>
-      <small>무료 수확물을 재료함에 담으면 쌓여요. 상자 열기는 준비 중이에요.</small></div>`;
+      ${result}${controls}</div>`;
 }
 function gardenPanel() {
     const p=gardenPlot(), unlocked=state.plots.filter(p=>p.member);
@@ -930,6 +940,10 @@ function act(el) {
         const slot=ready();
         if(slot>=0){plot=state.board[slot].plot;draft='';return run(a,{slot});}
         break;}
+    case 'openHarvestBox':
+        if(state.boxStatus?.enabled===true&&state.boxStatus.remaining>0&&Number(v)===state.boxStatus.opened+1)
+            return run(a,{box:Number(v)});
+        break;
     case 'claim':return run(a,{harvestId:state.plots.find(x=>x.plot===Number(v)).pending.harvestId});
     case 'stock':return stock();
     case 'list':current='';owner='';selected=null;render();break;
