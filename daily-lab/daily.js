@@ -2,7 +2,7 @@
 'use strict';
 const $ = s => document.querySelector(s);
 const app = $('#app'), sheet = $('#sheet'), catalog = new Map(), material = new Map(), steps = new Map();
-const members = {DOLBO:'돌보', SEYO:'세요', KONO:'코노', KIKY:'키키', AII:'아이'};
+const members = {DOLBO:'히티', SEYO:'세요', KONO:'쿠쿠', KIKY:'키키', AII:'아이'};
 const times = {breakfast:'아침', lunch:'점심', dinner:'저녁'};
 const local = ['localhost','127.0.0.1','[::1]'].includes(location.hostname) && /^https?:$/.test(location.protocol);
 const opened = new Map(); // Current document only. Never restore an admission across page navigation.
