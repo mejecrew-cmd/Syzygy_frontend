@@ -103,3 +103,11 @@ body:has([aria-busy=true]) {cursor:progress}
 .shop-summary[data-status="CANCELED"] {background:#e1f5eb;color:#125a45}
 @media(max-width:375px){.shop-rows .mark{display:none}.shop-notice{font-size:12px}}
 @media(max-height:780px){dialog:has(.shop-notice)>.stack{gap:8px}.shop-rows{gap:6px}}
+
+.sponsor-link {display:flex;align-items:center;justify-content:center;gap:8px}
+dialog[data-screen^=G06] .primary svg {vertical-align:middle;margin-right:5px}
+#coupon-code {font-size:16px;padding:12px;letter-spacing:.04em}
+.coupon-receipt .line>b:last-child {display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.coupon-receipt {overflow-wrap:anywhere;border-inline-start:4px solid var(--navy,#30458f)}
+.coupon-receipt .meta div {align-items:start}
+.coupon-receipt dd {min-width:0;font-variant-numeric:tabular-nums}

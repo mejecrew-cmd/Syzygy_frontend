@@ -65,7 +65,7 @@ function reconcile(p) {
 async function getJSON(url,body) {
   if(!local)throw Error('BLOCKED');
   const headers={};
-  if(url.startsWith(path)||url.startsWith(shopApi)) {
+  if(url.startsWith(path)||url.startsWith(shopApi)||url===couponApi) {
     if(!account)throw Error('AUTH');
     headers['X-Daily-Account']=account;
   }
@@ -80,6 +80,7 @@ async function getJSON(url,body) {
       const code=payload?.error?.code;
       if(['AUTH','UNAUTHENTICATED'].includes(code))throw Error('AUTH');
       const error=Error('REJECTED');
+      if(url===couponApi&&Object.hasOwn(couponErrors,code)&&[400,409,422,429].includes(res.status))error.couponError=code;
       if(code&&[400,404,409,422].includes(res.status))error.status=res.status;
       throw error;
     }
@@ -111,7 +112,7 @@ function lock(on) {
 }
 function fail(reason) {
   close();data=null;selected=null;lastNote='';warning='';
-  if(reason==='AUTH'){resetShop();account=null;pending=null;source='';kind='';tab='entries';}
+  if(reason==='AUTH'){resetShop();awaitingCoupon=null;account=null;pending=null;source='';kind='';tab='entries';}
   const msg=reason==='AUTH'?'로그인 상태가 바뀌었어요. 로컬 검수 계정으로 다시 연결해 주세요.':
     pending?'요청이 처리됐는지 아직 알 수 없어요. 이 탭에서 같은 요청으로 확인하세요.':
     reason==='INVALID'?'지갑 수량이나 기간을 확인할 수 없어요. 서버 기록을 다시 확인해 주세요.':
@@ -265,7 +266,145 @@ function askSpend(o,note) {
     controls(button('close','취소'),lack?button('shop','상점으로','primary'):button('confirm',amount(o.cost)+' 사용','primary')));
   sheet.dataset.screen=lack?'G059':'G01-02';
 }
-const shopEnabled=local&&location.search==='?shop=1';
+// G03-02. The coupon is entered once. Only the pending request ID survives
+// a network failure. Never put the code in URLs, persistent storage or markup.
+const couponApi='/daily/coupons';
+const sponsorEnabled=local&&location.search==='?shop=1&sponsor=1';
+let awaitingCoupon=null;
+const couponErrors={
+  COUPON_INVALID:'코드 형식을 확인해 주세요.',
+  COUPON_UNAVAILABLE:'사용할 수 없는 쿠폰이에요. 입력한 코드를 확인해 주세요.',
+  COUPON_INELIGIBLE:'이 계정은 지급 대상이 아니에요.',
+  COUPON_EXPIRED:'기간이 끝난 쿠폰이에요.',
+  COUPON_NOT_STARTED:'아직 사용할 수 없는 쿠폰이에요.',
+  COUPON_RATE_LIMITED:'입력 횟수를 초과했어요. 잠시 후 다시 확인해 주세요.',
+  COUPON_ID_REUSED:'요청 번호가 달라요. 지급 내역을 먼저 확인해 주세요.',
+  COUPON_RELOAD:'진행 상태가 달라졌어요. 지급 내역을 확인해 주세요.'
+};
+function couponState(x,submitted=false) {
+  const requireValid=ok=>{if(!ok)throw Error('INVALID');};
+  const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(v);
+  const validAt=v=>time(v)&&v<=8640000000000000;
+  requireValid(x&&validAt(x.serverTime)&&num(x.revision)&&cols.every(k=>num(x[k]))&&
+    x.total===x.paid+x.free&&Array.isArray(x.receipts)&&num(x.remainingAttempts)&&x.remainingAttempts<=5&&
+    (x.remainingAttempts?x.retryAt===null:validAt(x.retryAt)&&x.retryAt>x.serverTime));
+  const ids=new Set(),requests=new Set(),sources=new Set();
+  for(const r of x.receipts){
+    requireValid(r&&r.source==='sponsor'&&['shared','individual'].includes(r.kind)&&
+      /^QA_[A-Z0-9_]{1,50}$/.test(r.sourceId)&&uuid(r.requestId)&&uuid(r.grantId)&&
+      r.requestId!==r.grantId&&num(r.amount)&&r.amount>0&&r.paid===0&&r.free===r.amount&&validAt(r.at)&&
+      !ids.has(r.grantId)&&!requests.has(r.requestId)&&!sources.has(r.sourceId));
+    ids.add(r.grantId);requests.add(r.requestId);sources.add(r.sourceId);
+  }
+  if(submitted) requireValid(x.receipt&&x.receipts.some(r=>sameCoupon(r,x.receipt)));
+  else requireValid(x.receipt===null);
+  return x;
+}
+function sameCoupon(a,b){
+  return ['grantId','requestId','source','sourceId','kind','at','free','paid','amount'].every(k=>a[k]===b[k]);
+}
+function sponsorHome(){
+  popup('G062','무료 충전',`<p>후원 쿠폰이 있다면 이 계정에 무료 다이아를 받을 수 있어요.</p>
+    ${button('coupon',icon('ticket')+' 후원 쿠폰 등록','primary')}
+    ${button('coupon-history','내 지급 내역','secondary')}
+    <small>검수 전용 · 실제 판매나 결제는 없어요.</small>`);
+}
+function couponForm(state,note=''){
+  const limited=state.remainingAttempts===0;
+  if(limited)note=couponErrors.COUPON_RATE_LIMITED;
+  const info=limited?'입력 대기 중 · 약 '+Math.ceil((state.retryAt-state.serverTime)/1000)+'초 뒤 다시 확인하세요.':
+    '최근 1분간 남은 시도 '+state.remainingAttempts+'회';
+  popup('G055','후원 쿠폰 등록',`
+    ${note?`<p class="warning" role="alert">${esc(note)}</p>`:''}
+    <label for="coupon-code">쿠폰 코드</label>
+    <input id="coupon-code" type="password" maxlength="128" autocomplete="off" autocapitalize="characters"
+      spellcheck="false" aria-describedby="coupon-help" placeholder="코드를 입력하세요" ${limited?'disabled':''}>
+    <small id="coupon-help">영문·숫자·하이픈 4~64자 · 대소문자 무관</small>
+    <p class="pane">${info}</p>
+    ${limited?button('coupon','다시 확인','primary'):button('redeem','이 계정에 등록','primary')}
+    ${button('coupon-history','내 지급 내역','secondary')}`);
+  if(!limited)$('#coupon-code').focus();
+}
+function couponReceipts(state,one,old=false,note=''){
+  const entries=one?[one]:state.receipts;
+  const rows=entries.map(r=>`<article class="pane coupon-receipt" data-grant="${esc(r.grantId)}">
+    <div class="line"><b class="grow">${r.kind==='individual'?'개별 쿠폰':'공용 쿠폰'}</b><b>무료 ${gem(r.free,true)}</b></div>
+    ${meta([['받은 시각',stamp(r.at)],['지급 번호',esc(r.grantId)]])}</article>`).join('');
+  popup('G063',one?(old?'이미 받은 쿠폰이에요':'지급을 확인했어요'):'내 지급 내역',`
+    ${note?`<p class="warning" role="alert">${esc(note)}</p>`:''}
+    ${old?'<p>이전 지급 내역이에요. 중복 지급되지 않아요.</p>':''}
+    ${rows||'<p class="pane">이 계정의 후원 쿠폰 지급 내역이 없어요.</p>'}
+    <small>현재 지갑 · 유료 ${amount(data.paid)} · 무료 ${amount(data.free)}</small>
+    ${one?button('coupon-history','내 지급 내역','secondary'):button('coupon','다른 쿠폰 등록','secondary')}
+    ${button('close','지갑으로','primary')}`);
+}
+async function coupons(action){
+  if(!sponsorEnabled||pending||busy||!data)return;
+  if(action==='sponsor'&&!awaitingCoupon){sponsorHome();return;}
+  const input=$('#coupon-code');
+  let code='',attempt,confirmed=null,note='',history,latest,problem;
+  if(action==='redeem'){
+    if(!input||input.disabled||mode!=='G055'||awaitingCoupon)return;
+    code=input.value.trim();
+    input.value='';
+    if(!/^[a-zA-Z0-9-]{4,64}$/.test(code)){
+      let warning=sheet.querySelector('[role=alert]');
+      if(!warning){warning=document.createElement('p');warning.setAttribute('role','alert');
+        warning.className='warning';input.before(warning);}
+      warning.textContent='영문, 숫자, 하이픈으로 4~64자를 입력하세요.';
+      input.focus();return;
+    }
+    code=code.toUpperCase();
+  }
+  if(input)input.value='';
+  lock(true);
+  try {
+    await identify();
+    if(code){
+      attempt=crypto.randomUUID();
+      awaitingCoupon={requestId:attempt};
+      try{
+        const response=couponState(await getJSON(couponApi,JSON.stringify({action:'redeem',code,requestId:attempt})),true);
+        awaitingCoupon.receipt=response.receipt;
+      } catch(e){
+        if(e.message==='AUTH')throw e;
+        if(e.couponError){
+          note=couponErrors[e.couponError];awaitingCoupon=null;
+        }
+      } finally {code='';}
+    }
+    // Read the account first on recovery. Never re-submit a code after a lost reply.
+    history=couponState(await getJSON(couponApi));
+    const range=rangeOf(data.period);
+    latest=checkPayload(await getJSON(endpoint(range)),range);
+    await identify();
+    if(latest.revision<Math.max(data.revision,history.revision)||reconcile(latest.period)||
+      (latest.revision===history.revision&&cols.some(k=>history[k]!==latest[k])))throw Error('INVALID');
+    if(awaitingCoupon){
+      const expected=awaitingCoupon.receipt;
+      confirmed=history.receipts.find(r=>expected?sameCoupon(r,expected):r.requestId===awaitingCoupon.requestId);
+      if(expected&&!confirmed)throw Error('INVALID');
+      if(confirmed&&utc(confirmed.at)>=range.from&&utc(confirmed.at)<=range.to&&
+        !latest.entries.some(r=>r.id===confirmed.grantId&&r.kind==='credit'&&r.source==='sponsor'&&
+          r.free===confirmed.free&&r.paid===0&&r.at===confirmed.at))throw Error('INVALID');
+    }
+  } catch(e){problem=e.message||'OFFLINE';}
+  finally {code='';lock(false);}
+  if(problem==='AUTH'){fail('AUTH');return;}
+  if(problem){
+    popup('G063','내역 확인 대기',`<p class="warning" role="alert">지급 여부를 확인하지 못했어요. 다시 입력하기 전에 같은 계정의 내역을 확인하세요.</p>
+      ${button('coupon-recover','내역 다시 확인','primary')}`);
+    return;
+  }
+  const previous=awaitingCoupon;awaitingCoupon=null;
+  data=latest;lastNote='';warning='';render();returnFocus=$('[data-action=sponsor]');
+  if(confirmed)couponReceipts(history,confirmed,confirmed.requestId!==previous.requestId);
+  else if(previous)couponReceipts(history,null,false,'이 요청과 일치하는 지급을 찾지 못했어요. 이전 내역을 확인한 후 다시 입력하세요.');
+  else if(action==='coupon'||action==='redeem')couponForm(history,note);
+  else couponReceipts(history);
+}
+
+const shopEnabled=sponsorEnabled||local&&location.search==='?shop=1';
 const shopApi='/daily/shop';
 let shopPending=null,shopItem=null,shopRecord=null,shopOrigin='catalog';
 function resetShop(){shopPending=shopItem=shopRecord=null;shopOrigin='catalog';}
@@ -532,7 +671,9 @@ function report() {
 function render() {
   app.dataset.screen=tab==='report'?'G01-03':tab==='spend'?'G01-02':'G01-01';
   app.dataset.revision=String(data.revision);
-  main.innerHTML=balance()+carousel()+
+  main.innerHTML=balance()+
+    (sponsorEnabled?button('sponsor',icon('ticket')+' 무료 충전 · 후원 쿠폰','secondary sponsor-link'):'')+
+    carousel()+
     (warning?`<p role="alert" class="warning" data-balanced="false">${warning} 다시 읽은 뒤 사용하세요.</p>`:'')+
     (lastNote?`<p role="status" class="ok">${lastNote}</p>`:'')+
     (tab==='spend'?spending():period()+(tab==='entries'?filters()+`<section id="ledger" class="stack">${entries()}</section>`:report()));
@@ -552,6 +693,7 @@ function onAction(el) {
   if(action==='retry'||action==='refresh'){load(data?rangeOf(data.period):null);return;}
   if(!data)return;
   if(mode.startsWith('shop-')){shop(action,value);return;}
+  if(['sponsor','coupon','coupon-history','coupon-recover','redeem'].includes(action)){coupons(action);return;}
   switch(action) {
     case 'tab':tab=value;lastNote='';render();focusAction('tab',tab);break;
     case 'custom': {
@@ -573,6 +715,14 @@ function onAction(el) {
   }
 }
 document.addEventListener('click',e=>{const button=e.target.closest('[data-action]');if(button)onAction(button);});
+sheet.addEventListener('keydown',event=>{
+  if(event.key==='Enter'&&!event.isComposing&&event.target.id==='coupon-code'){
+    event.preventDefault();coupons('redeem');
+  }
+});
+window.addEventListener('pagehide',()=>{
+  if(['G055','G062','G063'].includes(mode))close();
+});
 sheet.addEventListener('cancel',e=>{e.preventDefault();if(busy)return;if(mode.startsWith('shop-'))shop('close');else{close();selected=null;}});
 main.addEventListener('change',e=>{
   if(!data||busy||!['source','kind'].includes(e.target.id))return;
