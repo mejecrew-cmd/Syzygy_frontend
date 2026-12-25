@@ -158,3 +158,31 @@ body[aria-busy=true] {cursor:progress}
 .photo-grid .held {background:var(--mint);color:#14382e}
 .photo-grid .held svg {width:17px;height:17px;fill:#fff8c2;stroke:#4d6448}
 .photo-grid.cols-3 span {min-height:clamp(40px,calc((90dvh - 426px)/4),68px)}
+
+.card-list {display:grid;gap:7px;max-height:43dvh;overflow:auto;overscroll-behavior:contain}
+.card-list .row {padding:9px 11px}
+.card-list .unavailable {border:1px solid var(--border);border-radius:14px;background:var(--paper)}
+.row>span.card-thumb {display:grid;place-items:center;flex:0 0 59px;width:59px;height:81px;background:#c2d0ec;color:#20354c;font-size:19px;font-weight:850;border-radius:10px;border:4px double #fff}
+.card-tabs button {white-space:nowrap;font-size:13px}
+.card-title,.row .card-title {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:pre-line;line-height:1.34;font-weight:900;overflow-wrap:anywhere}
+.card-list .card-title {font-size:16px;margin-top:6px}
+.qa-card {display:grid;gap:12px;padding:10px 14px 14px;border-radius:20px;border:4px double #fff}
+.qa-card>div:first-child {gap:3px}
+.qa-card>div:first-child small {font-size:11px}
+.qa-card .card-heading {text-align:center}
+.qa-card .card-title {font-size:22px;margin-bottom:4px}
+.qa-card .card-heading small {color:#334b64}
+.qa-card.fandom,.card-thumb.fandom {background:#ccedfc}
+.qa-card.idol,.card-thumb.idol {background:#e4d8ff}
+.qa-card.album,.card-thumb.album {background:#ffe2bd}
+.qa-card.character,.card-thumb.character {background:#d1f2de}
+.card-copy {background:#ffffffe6;border-radius:14px;padding:12px;display:grid;gap:6px;font-size:14px}
+.card-copy p {color:#364560}
+.card-copy strong {color:var(--ink)}
+.faces {display:flex;justify-content:center;gap:10px}
+.faces span,.qa-art {display:grid;place-content:center;text-align:center;padding:5px;color:var(--quiet);background:#ffffff78;border:2px dashed #707b9a;font-weight:750;font-size:12px}
+.faces span {border-radius:50%;width:76px;height:76px}
+.qa-art {border-radius:12px;height:86px;width:100%;margin:auto;gap:3px}
+.qa-art.jacket {height:clamp(78px,15dvh,122px);aspect-ratio:1;width:auto}
+.qa-art.pose {height:clamp(92px,16dvh,138px);width:100px}
+body[aria-busy=true] dialog .qa-card {visibility:hidden}

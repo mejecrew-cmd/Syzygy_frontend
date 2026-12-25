@@ -126,7 +126,7 @@ function checkState(s) {
 function forget() {
   account=null;checked=-1;pending=null;state=null;catalog=null;memberId='';page='home';
   multiple=1;levelScroll=0;listY=0;category='all';cardId='';afterCard='';selected=-1;
-  book=null;bookKeys=[];shelf=null;claimedInDocument.clear();resetPhotos();
+  book=null;bookKeys=[];shelf=null;claimedInDocument.clear();resetPhotos();clearDeck();
 }
 // The pending byte string belongs to this document and account only. Never put it in storage.
 async function request(url,body) {
@@ -145,7 +145,7 @@ async function request(url,body) {
     const data=await res.json(), code=data?.error?.code;
     if(['UNAUTHENTICATED','AUTH'].includes(code))throw Error('AUTH');
     if(!res.ok) {
-      const err=Error(code||'OFFLINE');
+      const err=Error(code||'OFFLINE');err.status=res.status;
       err.rejected=!!code&&[400,404,409,422].includes(res.status);
       throw err;
     }
@@ -430,7 +430,7 @@ function showBook(message='') {
   popup('collection','스티커북',
     `<div class="line"><strong class="grow">보유 ${book.owned} · 미수령 ${book.pending}</strong>${icon('diamond')}<b>무료 ${book.diamonds}개</b></div>
      <div class="controls">${tabs}</div>
-     ${button('photos',icon('piece')+' 포토피스북 열기','wide')}
+     ${controls(button('cards',icon('card')+' 카드북'),button('photos',icon('piece')+' 포토피스북'))}
      <div class="line"><b>${held.length}/${known.length}</b><small class="grow" role="status">${esc(message||'분홍 스티커를 한 장씩 눌러 보상을 받으세요.')}</small></div>
      <div class="sticker-grid">${tiles}</div>`);
   sheet.querySelector('.sticker-grid').scrollTop=bookY;
@@ -644,6 +644,239 @@ function showPhotos(status='') {
     ${album.mode==='trial'?trialPieces(m,status):waitingPieces(m)}</div>`);
 }
 
+// F02 / T30. Only QA text and empty layout regions are supported in this review build.
+// A publication, a viewing period and a permission to export are different records.
+const cardTypes={fandom:'팬덤',idol:'아이돌',album:'앨범',character:'캐릭터'};
+const cardFields={fandom:'usage',idol:'person',album:'song',character:'pose'};
+const cardApi=api+'/cards';
+let deck=null,expireTimer;
+const trialId=id=>typeof id==='string'&&/^QA_[A-Z0-9_-]{1,64}$/.test(id);
+const cleanText=s=>typeof s==='string'&&s.length>0&&s.length<=1200&&!/(?:https?:|data:|javascript:|file:|<[^>]*>)/i.test(s);
+const koTitle=item=>esc(item.title.replace(/\\n/g,'\n'));
+const deckTime=()=>deck.time+Math.max(0,performance.now()-deck.at);
+function clearDeck() {clearTimeout(expireTimer);deck=null;}
+function assertLayout(x) {
+  if(!cleanText(x.title)||!num(x.faces)||!num(x.validUntil)||x.title.includes('/n')||x.title.replace(/\\n/g,'\n').split('\n').length>2)throw Error('VERSION');
+  const ok=x.type==='idol'?
+    ((x.visual==='none'&&x.faces===0)||(x.visual==='faces'&&[1,2].includes(x.faces))||(x.visual==='group'&&x.faces===0)):
+    x.visual===({fandom:'none',album:'jacket',character:'pose'})[x.type]&&x.faces===0;
+  if(!ok)throw Error('VERSION');
+}
+function checkCards(data) {
+  if(!data||data.version!=='portal-cards-lab-1'||!num(data.serverTime)||!num(data.archived)||
+     data.published!==0||data.owned!==0||!['pending','trial'].includes(data.mode)||
+     !Array.isArray(data.cards)||(data.mode==='pending'&&data.cards.length))throw Error('VERSION');
+  const seen=new Set();
+  return data.cards.map(x=>{
+    if(!x||!trialId(x.id)||seen.has(x.id)||!Object.hasOwn(cardTypes,x.type)||typeof x.owned!=='boolean')throw Error('VERSION');
+    seen.add(x.id);
+    const metadata={id:x.id,type:x.type,owned:x.owned};
+    if(!x.owned)return metadata;
+    assertLayout(x);
+    if(x.validUntil<=data.serverTime)throw Error('EXPIRED');
+    return {...metadata,title:x.title,visual:x.visual,faces:x.faces,validUntil:x.validUntil};
+  });
+}
+function checkCardRights(data,id) {
+  if(!data||data.id!==id||!num(data.serverTime)||!num(data.validUntil)||
+    !['saveUntil','shareUntil'].every(k=>data[k]===null||num(data[k])))throw Error('VERSION');
+  if(data.validUntil<=data.serverTime)throw Error('EXPIRED');
+  const rights={validUntil:data.validUntil};
+  // Never accept a URL, media blob, signature or source action from this endpoint.
+  for(const [key,until] of [['canSave','saveUntil'],['canShare','shareUntil']]) {
+    rights[until]=data[key]===true&&data[until]>data.serverTime?Math.min(data.validUntil,data[until]):0;
+  }
+  return rights;
+}
+function checkCard(data,meta) {
+  if(data?.type!==meta.type||data.id!==meta.id||!meta.owned)throw Error('VERSION');
+  const rights=checkCardRights(data,meta.id);
+  assertLayout(data);
+  const field=cardFields[data.type],fields=['reading','meaning','body','sourceLabel',field];
+  if(!fields.every(key=>cleanText(data[key])))throw Error('VERSION');
+  return {...meta,...rights,title:data.title,visual:data.visual,faces:data.faces,
+    reading:data.reading.replace(/^\[|\]$/g,''),meaning:data.meaning,body:data.body,source:data.sourceLabel,extra:data[field]};
+}
+function openCards(id='') {
+  if(!['rewards','collection','card'].includes(modal))return;
+  if(modal==='collection')bookY=sheet.querySelector('.sticker-grid').scrollTop;
+  if(modal==='rewards')scrollAt=sheet.querySelector('.scroll').scrollTop;
+  clearDeck();
+  deck={from:modal,type:'fandom',direct:!!id,offset:0,english:false,detail:null,list:[],
+    mode:'pending',archived:0,time:0,at:performance.now(),selected:id};
+  readCard('list',id);
+}
+function backCards() {
+  if(!deck)return;
+  if(modal==='deck-share'){drawItem('공유 시험을 취소했어요.');return;}
+  if(!deck.direct&&['deck-detail','deck-error','deck-expired'].includes(modal)&&deck.list.length) {
+    deck.detail=null;deck.selected='';drawCards();return;
+  }
+  const source=deck.from;clearDeck();
+  if(source==='collection')showBook();
+  else if(source==='card'){closeModal();celebrate();}
+  else rewards();
+}
+function cardTabs() {
+  const tabs=Object.entries(cardTypes).map(([kind,label])=>button('card-type',label,'',kind,false,
+    `aria-pressed="${kind===deck.type}"`)).join('');
+  return `<div class="controls card-tabs">${tabs}</div>`;
+}
+function region(item) {
+  // No linked artwork. These shapes indicate the space reserved for each treatment.
+  if(item.visual==='none')return '';
+  if(item.visual==='faces') {
+    return `<div class="faces" aria-label="얼굴 ${item.faces}명 표시 영역">${Array.from({length:item.faces},(_,i)=>`<span>인물 ${i+1}</span>`).join('')}</div>`;
+  }
+  const label={group:'그룹 사진',jacket:'앨범 재킷',pose:'전신 포즈'}[item.visual];
+  return `<div class="qa-art ${item.visual}">${label}<small>승인 대기</small></div>`;
+}
+function expireDeck(message='열람 기간이 끝났어요. 보유 기록은 유지돼요.') {
+  clearTimeout(expireTimer);
+  deck.detail=null;deck.list=[];deck.retry='list';deck.selected='';
+  popup('deck-expired','카드 열람 종료',body(message)+button('card-refresh','공개 목록 확인'));
+}
+function armCardExpiry() {
+  clearTimeout(expireTimer);
+  if(!deck)return;
+  const now=deckTime(),item=deck.detail,limits=[];
+  for(const entry of deck.list)if(entry.owned)limits.push(entry.validUntil);
+  if(item) {
+    limits.push(item.validUntil);
+    if(item.saveUntil>now)limits.push(item.saveUntil);
+    if(item.shareUntil>now)limits.push(item.shareUntil);
+  }
+  if(!limits.length)return;
+  expireTimer=setTimeout(()=>{
+    if(!deck)return;
+    const t=deckTime();
+    if(deck.detail?.validUntil<=t||deck.list.some(x=>x.owned&&x.validUntil<=t)){expireDeck();return;}
+    if(busy){expireTimer=setTimeout(armCardExpiry,100);return;}
+    if(deck.detail) {
+      if(modal==='deck-share'&&t<deck.detail.shareUntil)armCardExpiry();
+      else drawItem('사용 기간이 지난 동작을 숨겼어요.');
+    }else armCardExpiry();
+  },Math.min(2147483647,Math.max(1,Math.ceil(Math.min(...limits)-now))));
+}
+function drawCards() {
+  const list=deck.list.filter(x=>x.type===deck.type),held=list.filter(x=>x.owned).length;
+  if(deck.list.some(x=>x.owned&&x.validUntil<=deckTime())){expireDeck();return;}
+  const rows=list.map((item,i)=>item.owned?
+    button('card-item',`<span class="card-thumb ${item.type}">${i+1}</span><span><small>${cardTypes[item.type]} · 검수 ${i+1}</small><b class="card-title">${koTitle(item)}</b></span>${icon('next')}`,'row',item.id):
+    `<div class="row unavailable"><span class="card-thumb">?</span><span><b>미보유 카드</b><small>수집하면 내용을 볼 수 있어요.</small></span></div>`).join('');
+  const hint=deck.mode==='trial'?'임시 문안 · 시험 보유 '+held+'/'+list.length:'정식 카드 승인 대기 중';
+  const archive=deck.archived?body('공개가 끝난 보유 기록 '+deck.archived+'장'):'';
+  popup('deck-list','카드북',cardTabs()+
+    `<div class="line"><strong class="grow">공개 0/0</strong><small>${hint}</small></div>
+    <div class="card-list">${rows||body('공개된 카드가 없어요.')}</div>`+archive+button('card-refresh','목록 다시 읽기'));
+  sheet.querySelector('.card-list').scrollTop=deck.offset;armCardExpiry();
+}
+function drawItem(note='') {
+  const item=deck.detail,now=deckTime();
+  if(!item||now>=item.validUntil){expireDeck();return;}
+  const tag=cardTypes[item.type],heading=`<div class="card-heading"><h2 class="card-title">${koTitle(item)}</h2>
+    <small>[${esc(item.reading)}]</small></div>`;
+  const art=region(item),front=item.type==='character'?art+heading:heading+art;
+  const caption={fandom:'용례',idol:'인물',album:'곡',character:'포즈'}[item.type];
+  const labels={fandom:'용어 해설',idol:'유래',album:'맥락',character:'멘트'};
+  const actions=[];
+  if(item.saveUntil>now)actions.push(button('card-save','시험 문안 저장'));
+  if(item.shareUntil>now)actions.push(button('card-share','공유 시험'));
+  const status=note?`<small role="status">${esc(note)}</small>`:'';
+  popup('deck-detail','카드 정보',
+    (deck.direct?'':cardTabs())+
+    `<div class="qa-card ${item.type}">
+      <div class="line"><small class="grow">검수용 · ${tag} · ${esc(item.id)}</small>${button('card-lang',deck.english?'한글':'EN')}</div>
+      ${front}<div class="card-copy">
+      ${deck.english?`<b lang="en">${esc(item.meaning)}</b>`:''}
+      <p><strong>${caption}</strong> ${esc(item.extra)}</p>
+      <p><strong>${labels[item.type]}</strong> ${esc(item.body)}</p>
+      <small>출처 · ${esc(item.source)}</small>
+      </div></div>${status}`+
+      (actions.length?controls(...actions):'')+button('close',deck.direct?'이전 화면으로':'목록으로','primary'));
+  armCardExpiry();
+}
+function sharePreview() {
+  const x=deck.detail;
+  if(deckTime()>=x.shareUntil){drawItem('공유 허용 기간이 끝났어요.');return;}
+  popup('deck-share','공유 시험',`<div class="pane stack"><strong class="card-title">${koTitle(x)}</strong>
+    ${body(esc(x.meaning))}</div>`+body('임시 문안 미리보기예요. 외부로 보내지 않아요.')+
+    button('close','공유 취소','primary'));
+  armCardExpiry();
+}
+function saveTrialText() {
+  const x=deck.detail;
+  if(deckTime()>=x.saveUntil){drawItem('저장 허용 기간이 끝났어요.');return;}
+  // This is the only export. No image or web address is accepted or fetched.
+  let url;
+  try {
+    const text=['UNIZ 검수 전용',x.title,x.meaning,x.extra,x.body,x.source].join('\n');
+    url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
+    const link=document.createElement('a');link.download=x.id+'.txt';link.href=url;link.click();
+    drawItem('검수용 문안 저장을 요청했어요.');
+  } catch {drawItem('브라우저에서 문안 저장을 허용하지 않았어요.');}
+  finally {if(url)setTimeout(()=>URL.revokeObjectURL(url),5000);}
+}
+async function readCard(task,id='') {
+  if(!deck||busy||pending||!local)return;
+  const current=deck,at=generation;
+  let failure='';
+  busy=true;app.inert=sheet.inert=true;app.setAttribute('aria-busy','true');document.body.setAttribute('aria-busy','true');
+  if(task==='list'||task==='item')popup('deck-loading','카드북',body('보유 기록을 확인하고 있어요.'),true);
+  try {
+    // Rare reads recheck identity before exposing protected copy or an action.
+    await verify();
+    if(task==='list') {
+      const began=performance.now(),data=await request(cardApi);
+      current.list=checkCards(data);current.time=data.serverTime;current.at=began;
+      current.archived=data.archived;current.mode=data.mode;current.detail=null;
+      if(id)task='item';
+    }
+    if(task==='item') {
+      const meta=current.list.find(x=>x.id===id&&x.owned);
+      if(!meta)throw Error('UNPUBLISHED');
+      current.type=meta.type;current.selected=id;
+      const began=performance.now(),data=await request(cardApi+'/'+encodeURIComponent(meta.id));
+      current.detail=checkCard(data,meta);current.time=data.serverTime;current.at=began;
+    }
+    if(task==='share'||task==='save') {
+      if(!current.detail||current.detail.id!==id||current.detail.validUntil<=deckTime())throw Error('EXPIRED');
+      const began=performance.now(),rights=await request(cardApi+'/'+encodeURIComponent(id)+'/rights');
+      const permission=checkCardRights(rights,id);
+      current.detail={...current.detail,...permission};current.time=rights.serverTime;current.at=began;
+    }
+    if(at!==generation||task==='share'||task==='save'||performance.now()-current.at>1200)await verify();
+  } catch(e) {
+    failure=e.status===404?'UNPUBLISHED':e.message;
+    if(failure==='AUTH')forget();
+  } finally {
+    busy=false;app.inert=sheet.inert=false;app.setAttribute('aria-busy','false');document.body.removeAttribute('aria-busy');
+  }
+  if(failure==='AUTH') {
+    closeModal();page='blocked';delete app.dataset.revision;app.dataset.screen='blocked';
+    scene.innerHTML=`<section class="pane stack">${title('로그인 상태가 바뀌었어요')}${body('현재 계정으로 여행 기록을 다시 확인해 주세요.')}${button('retry','다시 연결','primary')}</section>`;
+    return;
+  }
+  if(deck!==current)return;
+  if(failure==='EXPIRED'||failure==='UNPUBLISHED') {
+    expireDeck('지금은 이 카드의 내용을 볼 수 없어요. 보유 기록은 유지돼요.');return;
+  }
+  if(failure) {
+    if((task==='share'||task==='save')&&current.detail) {
+      current.detail.saveUntil=current.detail.shareUntil=0;
+      drawItem('권한을 확인하지 못해 저장과 공유를 숨겼어요. 카드를 다시 열어 주세요.');return;
+    }
+    current.retry=task;current.selected=id;current.detail=null;
+    popup('deck-error','카드 정보',body('내용을 확인할 수 없어요. 같은 화면을 다시 읽어 주세요.')+
+      button('card-refresh','다시 읽기','primary'));return;
+  }
+  current.retry='';
+  if(task==='list'){drawCards();return;}
+  if(task==='share'){sharePreview();return;}
+  if(task==='save'){saveTrialText();return;}
+  drawItem();
+}
+
 function energy() {
   const p=progress(memberId),m=member(memberId),gain=100-p.energy;
   popup('energy',esc(m.name)+'의 여행 상자',
@@ -709,7 +942,7 @@ function rewards() {
   const rows=list.map(x=>button('reward',medal(x.kind)+`<span><small>${categories[x.kind]}</small>
     <b>${esc(x.name)}</b></span>×${x.qty}`,'row',x.id)).join('');
   popup('rewards','획득 보상',cap(esc(activeMember().name)+' · '+esc(route().title))+
-    controls(button('collection',icon('stamp')+' 스티커북','secondary'),button('photos',icon('piece')+' 포토피스북'))+
+    controls(button('collection','스티커북','secondary'),button('cards','카드북'),button('photos','포토피스북'))+
     `<div class="controls">${tabs}</div><div class="scroll">${rows||body('아직 획득한 보상이 없어요.')}</div>`);
   sheet.querySelector('.scroll').scrollTop=scrollAt;
 }
@@ -717,7 +950,8 @@ function rewardDetail(id,fromCard=false) {
   const item=board().rewards.find(x=>x.id===id);
   if(!item)return;
   if(!fromCard)scrollAt=sheet.querySelector('.scroll').scrollTop;
-  const cls=item.kind==='card'?'cardart':'hero';
+  if(item.kind==='card'){openCards(id);return;}
+  const cls='hero';
   const sticker=item.kind==='diamond'&&item.id.startsWith('STICKER-');
   popup(fromCard?'card-detail':'detail',categories[item.kind]+' 상세',
     `<div class="${cls} ${theme(route())}">${icon(item.kind)}<h2>${esc(item.name)}</h2><b>×${item.qty}</b></div>`+
@@ -749,6 +983,7 @@ function celebrate() {
 }
 function dismiss() {
   if(busy||modal==='card'||pending?.action==='sticker'||pending?.action==='photo')return;
+  if(modal.startsWith('deck-')){backCards();return;}
   if(modal==='photos'||modal==='photo-retry'){leavePhotos();return;}
   if(modal==='sticker-detail'){showBook();return;}
   if(['collection','sticker-retry'].includes(modal)){book=null;bookKeys=[];rewards();return;}
@@ -816,6 +1051,21 @@ function act(action,v) {
       if(!progress(memberId).energy)energy();
       else if(!free())toast(errors.PORTAL_FULL);
       else boardCommand('supply',{multiplier:multiple});
+      break;
+    case 'cards':openCards();break;
+    case 'card-type':
+      if(deck&&Object.hasOwn(cardTypes,v)){deck.type=v;deck.offset=0;deck.direct=false;readCard('list');}
+      break;
+    case 'card-item':
+      if(modal==='deck-list'&&deck.list.some(x=>x.id===v&&x.type===deck.type&&x.owned)){
+        deck.offset=sheet.querySelector('.card-list').scrollTop;readCard('item',v);
+      }break;
+    case 'card-lang':
+      if(deck?.detail){deck.english=!deck.english;drawItem();}break;
+    case 'card-refresh':
+      if(deck)readCard(deck.retry||'list',deck.selected);break;
+    case 'card-share':case 'card-save':
+      if(modal==='deck-detail'&&deck?.detail)readCard(action==='card-save'?'save':'share',deck.selected);
       break;
     case 'photos':openPhotos();break;
     case 'photo-retry':syncPhotos();break;

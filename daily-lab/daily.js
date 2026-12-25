@@ -67,6 +67,7 @@ function button(action,html,value='',style='',enabled=true,attrs='') {
     return `<button type="button" data-action="${action}" data-value="${esc(value)}" class="${style}"${enabled ? '' : ' disabled'} ${attrs}>${html}</button>`;
 }
 const message={
+ GARDEN_TRAVELLING:'여행 중이에요. 귀환석으로 돌아온 뒤 다시 맡겨 주세요.',
  GARDEN_RELOAD:'다른 창에서 변경한 내용을 다시 불러왔어요.', GARDEN_AWAITING_CLAIM:'먼저 수확한 재료를 받아 주세요.',
  GARDEN_DRAW_FIRST:'완성된 재료 조각부터 꺼내 주세요.',GARDEN_RECIPE:'이 멤버의 식재료로 골라 주세요.',
  GARDEN_EMPTY:'조각이 준비되면 꺼낼 수 있어요.',GARDEN_OCCUPIED:'빈칸을 골라 주세요.',GARDEN_ACTIVE:'이미 재배 중이에요.',
