@@ -153,3 +153,37 @@ dialog:is([data-screen=G052],[data-screen=G053],[data-screen=G054]) {overscroll-
   dialog[data-screen=G052] {padding:11px}
   dialog[data-screen=G052]>.stack {gap:9px}
 }
+
+/* T36 · local review dial. The wheel never rotates before the server result. */
+.wheel-launch {background:#ffebbc;border-color:#e9b35b}
+.wheel-note {font-size:13px;font-weight:700;color:#47407e;background:#efeaff;border-radius:12px;padding:8px 9px;text-align:center}
+.wheel-art {position:relative;display:grid;place-items:center;margin:auto;width:min(100%,236px,33dvh);padding:5px 0}
+.wheel-art .wheel-disc {display:block;width:100%;height:auto;aspect-ratio:1;
+  stroke:none;filter:drop-shadow(0 4px 0 #bec9ef);transform-origin:center}
+.wheel-disc text {font-weight:800;font-size:16px}
+.wheel-art .wheel-pointer {position:absolute;top:-3px;width:16%;height:auto;filter:drop-shadow(0 2px 1px #5f3b3445)}
+.wheel-table {border:1px solid var(--line);border-radius:14px;background:#f7f9ff;min-width:0}
+.wheel-table summary {padding:11px 13px;min-height:44px;cursor:pointer;font-weight:750}
+.wheel-table ul {list-style:none;padding:0 12px}
+.wheel-table li {display:grid;gap:3px;padding:9px 0;border-top:1px solid var(--line)}
+.wheel-table li span {display:flex;align-items:center;gap:7px;font-size:14px}
+.wheel-table small,.wheel-table p {font-size:13px}
+.wheel-table p {padding:0 12px 13px}
+.wheel-icon {stroke:none;width:26px;height:25px}
+.wheel-reward {gap:7px;text-align:center;background:linear-gradient(150deg,#fff5dc,#fef0eb);padding:15px;border-radius:19px}
+.wheel-reward h3 {font-size:20px}
+.wheel-reward [data-wheel-state] {font-size:14px;color:var(--rust)}
+[data-screen=G064] .wheel-reward {background:linear-gradient(150deg,#dbf5ed,#eff1ff)}
+[data-screen=G064] [data-wheel-state] {color:var(--green)}
+.wheel-prize {justify-self:center;width:90px;height:90px;border-radius:50%;background:#fffefa;border:2px solid #fff;
+  box-shadow:0 4px 8px #7f607634}
+.wheel-prize .wheel-icon {width:58px;height:56px}
+dialog[data-screen=G056] [data-action=wheel-spin] {font-size:16px}
+@media(max-height:720px){
+  dialog[data-screen=G056]>.stack,dialog[data-screen=G057]>.stack {gap:8px}
+  .wheel-art {width:min(100%,173px,31dvh)}
+  .wheel-reward {padding:11px}
+}
+@media(prefers-reduced-motion:reduce){
+  .wheel-art * {animation:none!important;transition:none!important}
+}

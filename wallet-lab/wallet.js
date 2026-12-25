@@ -65,7 +65,7 @@ function reconcile(p) {
 async function getJSON(url,body) {
   if(!local)throw Error('BLOCKED');
   const headers={};
-  if(url.startsWith(path)||url.startsWith(shopApi)||url===couponApi||url===linkApi) {
+  if(url.startsWith(path)||url.startsWith(shopApi)||url===couponApi||url===linkApi||url===wheelApi) {
     if(!account)throw Error('AUTH');
     headers['X-Daily-Account']=account;
   }
@@ -112,7 +112,7 @@ function lock(on) {
 }
 function fail(reason) {
   close();data=null;selected=null;lastNote='';warning='';
-  if(reason==='AUTH'){resetLinks();resetShop();awaitingCoupon=null;account=null;pending=null;source='';kind='';tab='entries';}
+  if(reason==='AUTH'){resetWheel();resetLinks();resetShop();awaitingCoupon=null;account=null;pending=null;source='';kind='';tab='entries';}
   const msg=reason==='AUTH'?'로그인 상태가 바뀌었어요. 로컬 검수 계정으로 다시 연결해 주세요.':
     pending?'요청이 처리됐는지 아직 알 수 없어요. 이 탭에서 같은 요청으로 확인하세요.':
     reason==='INVALID'?'지갑 수량이나 기간을 확인할 수 없어요. 서버 기록을 다시 확인해 주세요.':
@@ -270,7 +270,241 @@ function askSpend(o,note) {
 // a network failure. Never put the code in URLs, persistent storage or markup.
 const couponApi='/daily/coupons';
 // G03-01 · local, static QA content only. No media URLs, trackers or player.
-const linksEnabled=local&&location.search==='?shop=1&sponsor=1&links=1';
+// G03-03 / T36. This review client never chooses a prize or updates a balance.
+const wheelEnabled=local&&location.search==='?shop=1&sponsor=1&links=1&wheel=1';
+const wheelApi='/daily/wheel';
+const wheelTrial='<p class="wheel-note">무상 시험표 · 실제 당첨 및 출시 확률과 무관해요.</p>';
+const wheelKinds={diamond:'무료 다이아',card:'시험 카드',stamp:'시험 스탬프'};
+const wheelTypes={QA_DIA_A:'diamond',QA_DIA_B:'diamond',QA_CARD:'card',QA_STAMP:'stamp'};
+const wheelScreens=['G056','G057','G064','wheel-info','wheel-recovery'];
+let wheelState=null,wheelEpoch=0,wheelMotion=null;
+const viewingWheel=()=>wheelScreens.includes(mode);
+function stopWheel(){
+  const anim=wheelMotion;wheelMotion=null;anim?.cancel();
+}
+function resetWheel(){
+  stopWheel();wheelEpoch++;wheelState=null;
+}
+function wheelCheck(ok){if(!ok)throw Error('INVALID');}
+function wheelPayload(s,cmd){
+  const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v);
+  const version=v=>['qa-wheel-v1','qa-wheel-v2'].includes(v);
+  const positive=n=>num(n)&&n>0;
+  wheelCheck(s?.mode==='trial'&&dateValid(s.day)&&time(s.serverTime)&&time(s.nextAt)&&s.nextAt>s.serverTime&&
+    [0,1].includes(s.remaining)&&[null,'legacy','pending'].includes(s.blocked)&&
+    cols.every(k=>num(s[k]))&&s.paid+s.free===s.total&&num(s.revision)&&version(s.version)&&
+    Array.isArray(s.table)&&s.table.length===4&&Array.isArray(s.history));
+  const ids=new Set(),days=new Set(),grants=new Set();
+  let sum=0;
+  for(const p of s.table){
+    wheelCheck(p&&Object.hasOwn(wheelTypes,p.id)&&wheelTypes[p.id]===p.kind&&!ids.has(p.id)&&
+      text(p.name)&&p.name.length<=80&&positive(p.amount)&&positive(p.weight)&&
+      p.alternative?.kind==='diamond'&&positive(p.alternative.amount));
+    ids.add(p.id);sum+=p.weight;
+  }
+  wheelCheck(positive(sum));
+  const result=r=>{
+    wheelCheck(r&&dateValid(r.day)&&r.day<=s.day&&r.round===1&&version(r.version)&&
+      Object.hasOwn(wheelTypes,r.prizeId)&&typeof r.alternative==='boolean'&&
+      r.kind===(r.alternative?'diamond':wheelTypes[r.prizeId])&&text(r.name)&&r.name.length<=80&&positive(r.amount)&&
+      time(r.spunAt)&&r.spunAt<=s.serverTime&&uuid(r.spinRequestId));
+    if(r.kind==='diamond')wheelCheck(r.itemId===null);
+    else wheelCheck(r.amount===1&&[r.prizeId+'_01',r.prizeId+'_02'].includes(r.itemId));
+    if(r.claimedAt===null)wheelCheck(r.grantId===null&&r.claimRequestId===null);
+    else wheelCheck(time(r.claimedAt)&&r.claimedAt>=r.spunAt&&r.claimedAt<=s.serverTime&&uuid(r.grantId)&&
+      uuid(r.claimRequestId)&&r.spinRequestId!==r.claimRequestId);
+  };
+  for(const r of s.history){
+    result(r);wheelCheck(!days.has(r.day));days.add(r.day);
+    if(r.grantId){wheelCheck(!grants.has(r.grantId));grants.add(r.grantId);}
+  }
+  const r=s.selected;
+  if(r!==null){
+    result(r);
+    const same=s.history.find(h=>h.day===r.day);
+    const prize=s.table.find(p=>p.id===r.prizeId);
+    wheelCheck(same&&['day','round','version','prizeId','kind','name','itemId','amount','alternative','spunAt',
+      'claimedAt','grantId','spinRequestId','claimRequestId'].every(k=>same[k]===r[k]));
+    wheelCheck(r.version===s.version&&r.amount===(r.alternative?prize.alternative.amount:prize.amount));
+    if(!cmd)wheelCheck(r.day===s.day||r.claimedAt===null);
+  }
+  if(cmd)wheelCheck(r&&r.day===cmd.day&&r.version===cmd.version&&r.round===cmd.round&&
+    (cmd.action!=='claim'||r.claimedAt!==null));
+  if(!cmd){
+    const due=s.history.filter(h=>h.claimedAt===null);
+    wheelCheck(due.length<=1&&(!due.length||r?.day===due[0].day));
+    wheelCheck(s.remaining===(r||s.blocked?0:1)&&(!days.has(s.day)||r?.day===s.day));
+  }
+  return s;
+}
+function verifyWheel(s,wallet,range){
+  wheelCheck(wallet.revision>=Math.max(data.revision,s.revision)&&!reconcile(wallet.period));
+  if(wallet.revision===s.revision)wheelCheck(cols.every(k=>wallet[k]===s[k]));
+  const entries=new Map(wallet.entries.map(e=>[e.id,e]));
+  for(const r of s.history){
+    if(r.claimedAt===null||utc(r.claimedAt)<range.from||utc(r.claimedAt)>range.to)continue;
+    const e=entries.get(r.grantId);
+    if(r.kind!=='diamond'){wheelCheck(!e);continue;}
+    wheelCheck(e&&e.source==='wheel'&&e.sourceId===r.day+':1'&&e.kind==='credit'&&e.at===r.claimedAt&&
+      e.free===r.amount&&e.paid===0);
+  }
+}
+function wheelGlyph(kind){
+  if(kind==='diamond')return '<use href="#gem" width="32" height="30"/>';
+  if(kind==='card')return '<g stroke="#394674" stroke-width="1.7"><rect x="3" y="6" width="18" height="22" rx="3" fill="#b998f6"/>'+
+    '<rect x="9" y="2" width="19" height="23" rx="3" fill="#fff9ef"/><path d="M18.5 6l2.2 4.6 5 .7-3.6 3.5.8 5-4.4-2.3-4.6 2.3.9-5-3.6-3.5 5-.7Z" fill="#f9c64b"/></g>';
+  return '<g stroke="#245669" stroke-width="1.7"><path d="M6 18h20l3 8H3z" fill="#71caba"/>'+
+    '<path d="M12 19c4-8-4-6-2-13 2-6 10-6 12 0 2 7-6 5-2 13z" fill="#ff9974"/>'+
+    '<rect x="2" y="24" width="28" height="4" rx="2" fill="#fffae4"/></g>';
+}
+const wheelIcon=kind=>'<svg class="wheel-icon" aria-hidden="true" viewBox="0 0 32 30">'+wheelGlyph(kind)+'</svg>';
+function wheelDisc(){
+  const rows=wheelState.table,total=rows.reduce((n,p)=>n+p.weight,0);
+  const colors=['#ffdb84','#b7e8f3','#cebaf9','#95ecd1'];
+  const point=(a,r)=>[120+r*Math.sin(a*Math.PI/180),120-r*Math.cos(a*Math.PI/180)];
+  let from=0;
+  const sectors=rows.map((p,i)=>{
+    const angle=360*p.weight/total,mid=from+angle/2;
+    const a=point(from,102),b=point(from+angle,102),[x,y]=point(mid,64);from+=angle;
+    return '<path fill="'+colors[i]+'" stroke="#fff" stroke-width="2" d="M120 120L'+a+'A102 102 0 '+
+      (angle>180?1:0)+' 1 '+b+'Z"/><g transform="translate('+x+' '+y+')"><g transform="translate(-16 -23)">'+wheelGlyph(p.kind)+
+      '</g><text x="0" y="24" text-anchor="middle" fill="#23334b">×'+p.amount+'</text></g>';
+  }).join('');
+  const dots=Array.from({length:24},(_,i)=>'<circle cx="120" cy="11" r="2.4" fill="#fff4cc" transform="rotate('+(i*15)+' 120 120)"/>').join('');
+  return '<div class="wheel-art" aria-hidden="true"><svg class="wheel-disc" viewBox="0 0 240 240">'+
+    '<circle cx="120" cy="120" r="116" fill="#46568f"/>'+dots+sectors+
+    '<circle r="24" cx="120" cy="120" stroke="#fff" stroke-width="4" fill="#48558b"/>'+
+    '<path d="M120 105l4.6 9.5 10.4 1.5-7.5 7.3 1.8 10.4-9.3-4.9-9.3 4.9 1.8-10.4-7.5-7.3 10.4-1.5z" fill="#fff1b5"/></svg>'+
+    '<svg class="wheel-pointer" viewBox="0 0 40 44"><path d="M5 17a15 15 0 1 1 30 0L20 41Z" fill="#f47c65" stroke="#743842" stroke-width="2"/>'+
+    '<circle cx="20" cy="15" r="6" fill="#fff7e2"/></svg></div>';
+}
+function wheelTable(){
+  const rows=wheelState.table;
+  const total=rows.reduce((n,p)=>n+p.weight,0);
+  return '<details class="wheel-table"><summary>시험표와 대체 보상</summary><ul>'+
+    rows.map(p=>'<li><span>'+wheelIcon(p.kind)+'<b>'+esc(p.name)+' ×'+p.amount+'</b></span>'+
+      '<small>시험 비중 '+p.weight+'/'+total+' · 대체 시 무료 다이아 '+amount(p.alternative.amount)+'</small></li>').join('')+
+    '</ul><p>같은 종류에서 보유하지 않은 항목을 먼저 찾아요. 모두 보유했다면 표시된 대체 보상을 받아요.</p></details>';
+}
+function wheelHome(spinning=false,note=''){
+  const s=wheelState;
+  const legacy=s.blocked==='legacy';
+  const action=spinning?button('wheel-skip','연출 건너뛰기','primary'):s.remaining?
+    button('wheel-spin','무료로 돌리기','primary'):s.selected?
+    button('wheel-result',s.selected.claimedAt===null?'미수령 보상 확인':'받은 결과 보기','secondary'):'';
+  const next=new Intl.DateTimeFormat('ko-KR',{month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(s.nextAt);
+  popup('G056','오늘의 룰렛',wheelTrial+
+    '<div class="line"><b class="grow">하루 한 번 무료</b><b data-wheel-remaining>남은 횟수 '+s.remaining+'회</b></div>'+
+    wheelDisc()+(spinning?'<p role="status">결과가 정해졌어요. 지금 확인해도 같은 결과예요.</p>':
+    '<small>다음 무료 이용 · '+esc(next)+' (기기 시각)</small>')+
+    (legacy?'<p class="warning">이전 이용 기록이 있어요. 같은 날 다시 돌릴 수 없어요.</p>':'')+
+    (note?'<p role="status">'+esc(note)+'</p>':'')+action+
+    (spinning?'':wheelTable()+button('wheel-refresh',icon('refresh')+' 상태 다시 확인')));
+}
+function wheelResult(){
+  stopWheel();
+  const r=wheelState.selected,done=r.claimedAt!==null,collectible=r.kind!=='diamond';
+  const description=r.alternative?'같은 종류를 모두 보유해 시험표에 표시한 대체 보상으로 바뀌었어요.':
+    collectible?(done?'검수용 보유 목록에 추가됐어요.':'받기를 누르면 검수용 보유로 기록돼요.'):'무료 다이아로만 지급해요.';
+  popup(done&&collectible?'G064':'G057',done?'수령 완료':'룰렛 결과',wheelTrial+
+    '<div class="wheel-reward stack" data-wheel-kind="'+r.kind+'" data-wheel-day="'+r.day+'">'+
+    button('wheel-detail',wheelIcon(r.kind),'wheel-prize','','aria-label="보상 정보"')+
+    '<h3>'+esc(r.name)+' ×'+r.amount+'</h3>'+
+    '<b data-wheel-state>'+(done?'수령 완료':'미수령')+(r.alternative?' · 대체 보상':'')+'</b><p>'+description+'</p></div>'+
+    '<div class="link-line">현재 다이아 <b data-wheel-total>'+amount(data.total)+'</b></div>'+
+    '<small>유료 '+amount(data.paid)+' · 무료 '+amount(data.free)+'<br>'+r.day+' · 1회차</small>'+
+    (!done?'<p>지금 닫아도 다음에 같은 결과를 받을 수 있어요.</p>':'')+
+    controls(button('wheel-detail','자세히 보기'),done?button('wheel-done','확인','primary'):
+      button('wheel-claim','보상 받기','primary')));
+}
+function wheelDetail(){
+  const r=wheelState.selected;
+  const info=r.kind==='diamond'?'수령 후 검수 지갑의 무료 잔액에 반영돼요.':
+    '검수 회차의 가상 소유 기록이에요. 정식 수집품이나 원본 이미지는 제공되지 않아요.';
+  popup('wheel-info','보상 정보',wheelTrial+meta([['종류',wheelKinds[r.kind]],['보상',esc(r.name)+' ×'+r.amount],
+    ['상태',r.claimedAt===null?'미수령':'수령 완료'],['시험표',esc(r.version)],['추첨',stamp(r.spunAt)]])+
+    '<p>'+info+'</p>'+wheelTable()+button('wheel-return','결과로 돌아가기','primary'));
+}
+function wheelAnimate(){
+  const s=wheelState;
+  if(s.selected.claimedAt!==null||document.hidden||matchMedia('(prefers-reduced-motion: reduce)').matches||
+     typeof Element.prototype.animate!=='function'){wheelResult();return;}
+  wheelHome(true);
+  const rows=s.table,i=rows.findIndex(p=>p.id===s.selected.prizeId);
+  const weight=arr=>arr.reduce((n,p)=>n+p.weight,0);
+  const angle=1080-360*(weight(rows.slice(0,i))+rows[i].weight/2)/weight(rows);
+  const spin=sheet.querySelector('.wheel-disc').animate(
+    [{transform:'rotate(0deg)'},{transform:'rotate('+angle+'deg)'}],
+    {duration:1650,easing:'cubic-bezier(.18,.7,.2,1)',fill:'forwards'});
+  wheelMotion=spin;
+  spin.onfinish=()=>{if(wheelMotion===spin&&mode==='G056')wheelResult();};
+}
+function leaveWheel(){
+  stopWheel();
+  if(mode==='wheel-info'){wheelResult();return;}
+  if(mode==='G057'&&wheelState?.selected?.claimedAt!=null){readWheel('refresh');return;}
+  sponsorHome();
+}
+function wheelAction(action){
+  if(!wheelEnabled||busy||pending||!data)return;
+  if(action==='wheel'&&mode==='G062'){readWheel('open');return;}
+  if(!viewingWheel())return;
+  if(action==='close'){leaveWheel();return;}
+  if(action==='wheel-refresh'){readWheel('refresh');return;}
+  if(!wheelState)return;
+  const r=wheelState.selected;
+  if(action==='wheel-skip'&&wheelMotion){wheelResult();return;}
+  if(action==='wheel-result'&&r){wheelResult();return;}
+  if(action==='wheel-detail'&&r){wheelDetail();return;}
+  if(action==='wheel-return'&&r){wheelResult();return;}
+  if(action==='wheel-done'){leaveWheel();return;}
+  if(action==='wheel-spin'&&mode==='G056'&&!wheelMotion&&wheelState.remaining===1)readWheel('spin');
+  if(action==='wheel-claim'&&mode==='G057'&&r?.claimedAt===null)readWheel('claim');
+}
+async function readWheel(action){
+  if(!wheelEnabled||busy||pending||!data)return;
+  const range=rangeOf(data.period),epoch=wheelEpoch;
+  const old=wheelState,write=action==='spin'||action==='claim';
+  let s,latest,problem,cmd,note='';
+  stopWheel();stopLinks();lock(true);
+  try{
+    await identify();
+    if(epoch!==wheelEpoch)return;
+    if(write){
+      const src=action==='claim'?old.selected:old;
+      cmd={action,day:src.day,round:1,version:src.version,requestId:crypto.randomUUID()};
+      try{
+        s=wheelPayload(await getJSON(wheelApi,JSON.stringify(cmd)),cmd);
+        if(action==='claim')wheelCheck(['spinRequestId','prizeId','kind','itemId','amount','spunAt','alternative'].every(k=>
+          s.selected[k]===old.selected[k]));
+      }catch(e){
+        if(e.status!==409)throw e;
+        note='서버에서 이용 기록을 다시 확인했어요. 변경된 조건을 확인하세요.';
+      }
+    }
+    if(!s)s=wheelPayload(await getJSON(wheelApi));
+    latest=checkPayload(await getJSON(endpoint(range)),range);
+    verifyWheel(s,latest,range);
+    await identify();
+  }catch(e){problem=e.message||'OFFLINE';}
+  finally{lock(false);}
+  if(epoch!==wheelEpoch)return;
+  if(problem==='AUTH'){fail('AUTH');return;}
+  if(problem){
+    popup('wheel-recovery','결과 확인 대기','<p class="warning" role="alert">추첨이나 지급을 다시 요청하지 않고 서버 기록을 확인할게요.</p>'+
+      button('wheel-refresh','내역 다시 확인','primary'));return;
+  }
+  data=latest;warning='';lastNote='';wheelState=s;render();
+  returnFocus=$('main [data-action="sponsor"]');
+  if(action==='spin'&&!note&&s.selected?.spinRequestId===cmd.requestId)wheelAnimate();
+  else if(s.selected&&(s.selected.claimedAt===null||action==='claim'))wheelResult();
+  else wheelHome(false,note);
+}
+window.addEventListener('focus',()=>{
+  if(wheelEnabled&&viewingWheel()&&!busy)readWheel('refresh');
+});
+
+const linksEnabled=wheelEnabled||local&&location.search==='?shop=1&sponsor=1&links=1';
 const linkApi='/daily/links';
 const linkTabs={all:'전체',short:'숏폼',video:'영상'};
 const linkKey=r=>r.day+':'+r.slotId;
@@ -579,6 +813,7 @@ function sameCoupon(a,b){
 }
 function sponsorHome(){
   popup('G062','무료 충전',`<p>후원 쿠폰이 있다면 이 계정에 무료 다이아를 받을 수 있어요.</p>
+    ${wheelEnabled?button('wheel','오늘의 룰렛 · '+(wheelState?.selected?.claimedAt===null?'미수령 결과':wheelState?.remaining===0?'참여 내역':'무료 1회 확인'),'wheel-launch'):''}
     ${linksEnabled?button('links','오늘의 1VERSE 안내','secondary'):''}
     ${button('coupon',icon('ticket')+' 후원 쿠폰 등록','primary')}
     ${button('coupon-history','내 지급 내역','secondary')}
@@ -969,6 +1204,7 @@ function onAction(el) {
   const {action,value}=el.dataset;
   if(action==='retry'||action==='refresh'){load(data?rangeOf(data.period):null);return;}
   if(!data)return;
+  if(wheelEnabled&&(action==='wheel'||viewingWheel())){wheelAction(action);return;}
   if(linksEnabled&&action==='close'&&linked()){leaveLinks();return;}
   if(linksEnabled&&(action==='links'||action.startsWith('link-'))){linkAction(action,value);return;}
   if(mode.startsWith('shop-')){shop(action,value);return;}
@@ -1000,10 +1236,11 @@ sheet.addEventListener('keydown',event=>{
   }
 });
 window.addEventListener('pagehide',()=>{
+  if(wheelEnabled){resetWheel();if(viewingWheel())close();}
   if(linksEnabled){linkEpoch++;stopLinks();if(linked())close();}
   if(['G055','G062','G063'].includes(mode))close();
 });
-sheet.addEventListener('cancel',e=>{e.preventDefault();if(busy)return;if(linksEnabled&&linked())leaveLinks();else if(mode.startsWith('shop-'))shop('close');else{close();selected=null;}});
+sheet.addEventListener('cancel',e=>{e.preventDefault();if(busy)return;if(wheelEnabled&&viewingWheel())leaveWheel();else if(linksEnabled&&linked())leaveLinks();else if(mode.startsWith('shop-'))shop('close');else{close();selected=null;}});
 main.addEventListener('change',e=>{
   if(!data||busy||!['source','kind'].includes(e.target.id))return;
   source=$('#source').value;kind=$('#kind').value;$('#ledger').innerHTML=entries();
