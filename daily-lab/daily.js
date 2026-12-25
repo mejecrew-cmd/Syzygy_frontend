@@ -1,0 +1,498 @@
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+const app = $('#app'), sheet = $('#sheet'), catalog = new Map(), material = new Map(), steps = new Map();
+const members = {DOLBO:'돌보', SEYO:'세요', KONO:'코노', KIKY:'키키', AII:'아이'};
+const times = {breakfast:'아침', lunch:'점심', dinner:'저녁'};
+const local = ['localhost','127.0.0.1','[::1]'].includes(location.hostname) && /^https?:$/.test(location.protocol);
+const opened = new Map(); // Current document only. Never restore an admission across page navigation.
+let state=null, page='garden', plot=1, current='', owner='', selected=null, draft='', preview='',
+    busy=false, hidden=false, closing=null, pending=null, timer=0, lastFocus=null;
+const esc = text => String(text ?? '').replace(/[&<>"']/g, s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+const icon = key => `<svg aria-hidden="true" class="icon"><use href="#${key}"/></svg>`;
+const who = m => members[m] || m;
+const total = store => Object.values(store ?? {}).reduce((n,v)=>n+v,0);
+const food = id => catalog.get(id)?.name ?? id;
+const mat = id => material.has(id) ? food(material.get(id).id)+' 재료' : id;
+const pretty = (ms) => {
+    const seconds=Math.max(1,Math.ceil(ms/1000));
+    const h=Math.floor(seconds/3600), m=Math.floor(seconds%3600/60);
+    return h ? `${h}시간 ${m}분` : m ? `${m}분` : `${seconds}초`;
+};
+const time = ms => new Date(ms).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false});
+const gardenPlot = () => state.plots.find(p=>p.plot===plot);
+const board = () => state.meal.boards.find(b=>b.mealId===current && opened.has(current));
+const garden = () => page==='garden';
+const cells = () => garden()?state.board:board()?.cells ?? [];
+const member = key => `<span class="avatar ${esc(key)}" aria-hidden="true">${esc(who(key)[0])}</span>`;
+function button(action,html,value='',style='',enabled=true,attrs='') {
+    return `<button type="button" data-action="${action}" data-value="${esc(value)}" class="${style}"${enabled ? '' : ' disabled'} ${attrs}>${html}</button>`;
+}
+const message={
+ GARDEN_RELOAD:'다른 창에서 변경한 내용을 다시 불러왔어요.', GARDEN_AWAITING_CLAIM:'먼저 수확한 재료를 받아 주세요.',
+ GARDEN_DRAW_FIRST:'완성된 재료 조각부터 꺼내 주세요.',GARDEN_RECIPE:'이 멤버의 식재료로 골라 주세요.',
+ GARDEN_EMPTY:'조각이 준비되면 꺼낼 수 있어요.',GARDEN_OCCUPIED:'빈칸을 골라 주세요.',GARDEN_ACTIVE:'이미 재배 중이에요.',
+ GARDEN_NO_HARVEST:'다른 창에서 이미 받았는지 재료함을 확인해 주세요.',GARDEN_MISMATCH:'같은 재료, 같은 단계끼리 합쳐 주세요.',
+ GARDEN_INCOMPLETE:'마지막 단계에 수확할 수 있어요.', GARDEN_LOCKED:'아직 열리지 않은 밭이에요.',
+ MEAL_CLOSED:'이번 식사의 입장이 마감됐어요.', MEAL_ALREADY_FINISHED:'이번 식사는 이미 끝났어요.',
+ MEAL_TOMORROW_UNAVAILABLE:'다음 끼니가 확정되어 교체할 수 없어요.',MEAL_PLATED:'이미 상차림을 마쳤어요.',
+ MEAL_NO_CANDIDATE:'지금 재료로 교체할 수 있는 메뉴가 없어요.', MEAL_NO_SPACE:'같은 조각을 합쳐 빈자리를 만들어 주세요.',
+ MEAL_NOT_OPEN:'이 창의 준비가 끝났어요. 입장 가능 시간을 확인해 주세요.', MEAL_STOCK:'재료가 부족해요.',
+ MEAL_NOT_READY:'주문에 맞는 요리를 먼저 완성해 주세요.',MEAL_MISMATCH:'같은 요리, 같은 단계끼리 합쳐 주세요.',
+ MEAL_TERMINAL:'다 만든 요리는 상차림에 올릴 수 있어요.',MEAL_RECHECK:'재고가 바뀌어 교체 메뉴를 다시 확인해야 해요.',
+ MEAL_TAB_LIMIT:'열린 식사 창을 정리한 뒤 다시 시작해 주세요.', CATALOG:'로컬 레시피 목록을 읽지 못했어요.',
+ AUTH:'로그인된 개인 테스트 세션에서만 사용할 수 있어요.', BLOCKED:'이 화면은 로컬 테스트 서버에서만 열 수 있어요.',
+ OFFLINE:'서버 응답을 확인하지 못했어요. 다시 불러와 저장 상태를 확인해 주세요.'
+};
+function toast(text) {
+    clearTimeout(timer);
+    $('#toast').textContent=text;
+    timer=setTimeout(()=>$('#toast').textContent='',4100);
+}
+function popup(title,html) {
+    lastFocus=document.activeElement;
+    $('#sheet-body').innerHTML=`<div class="row"><h2 id="sheet-title">${esc(title)}</h2>${button('dismiss','닫기')}</div>${html}`;
+    if(!sheet.open)sheet.showModal();
+}
+function lock(on) {
+    busy=on;
+    app.setAttribute('aria-busy',String(on));
+    app.inert=on;
+    document.querySelector('header').inert=on;
+    sheet.inert=on;
+}
+async function request(body=null,route='/daily/garden') {
+    if(!local)throw new Error('BLOCKED');
+    const opt={mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error'};
+    if(body)Object.assign(opt,{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),12000);
+    opt.signal=controller.signal;
+    try{
+        const response=await fetch(route,opt);
+        if(response.status===401||response.status===403)throw new Error('AUTH');
+        let payload;
+        try { payload=await response.json(); }
+        catch { throw new Error(route==='/daily/garden'?'OFFLINE':'CATALOG'); }
+        if(!response.ok)throw new Error(payload?.error?.code ?? 'OFFLINE');
+        return payload;
+    } finally { clearTimeout(timeout); }
+}
+function absorb(next,command) {
+    if(!next || !Number.isSafeInteger(next.revision) || !next.meal?.windows || !next.board || !next.plots) throw new Error('OFFLINE');
+    state=next;
+    const reply=state.mealResult;
+    if(command?.action==='mealEnter' && reply?.tabId){
+        current=reply.mealId;
+        opened.set(current,reply.tabId);
+        page='meal';owner='';
+    }
+    if(['mealLeave','mealFinish'].includes(command?.action)){
+        opened.delete(command.mealId);
+        current='';
+        owner='';
+    }
+    for(const id of opened.keys()){
+        if(!state.meal.boards.some(b=>b.mealId===id))opened.delete(id);
+    }
+    if(!opened.has(current))current='';
+    const b=board();
+    if(b&&!b.orders.some(o=>o.member===owner))owner=(b.orders.find(o=>!o.plated)??b.orders[0]).member;
+    if(command && command.action==='mealPlate' && b)owner=b.orders.find(o=>!o.plated)?.member ?? owner;
+    if(command?.action==='harvest'){
+        plot=state.plots.find(p=>p.pending&&p.plot===plot)?.plot ?? state.plots.find(p=>p.pending)?.plot ?? plot;
+    }
+    if(command && ['select','place','draw'].includes(command.action))draft='';
+    if(command) selected=null;
+    else if(!cells()[selected])selected=null;
+}
+async function sync() {
+    // Never request even the local recipe catalogue before a successful account-scoped read.
+    const fresh=await request();
+    if(!catalog.size){
+        const rows=await request(null,'/daily/garden/catalog');
+        if(!Array.isArray(rows)||!rows.length||rows.some(r=>!r?.member||!r.id||!r.material||!r.name||!Array.isArray(r.steps)||r.steps.length!==r.level+1))throw new Error('CATALOG');
+        for(const r of rows){
+            catalog.set(r.id,r);material.set(r.material,r);
+            r.steps.forEach((id,level)=>steps.set(id,{r,level}));
+        }
+    }
+    absorb(fresh);
+}
+function fail(status) {
+    state=null; opened.clear(); current='';selected=null;
+    if(sheet.open)sheet.close();
+    app.removeAttribute('data-revision');
+    $('#count').textContent='';$('#revision').textContent='';
+    $('[data-action=stock]').disabled=true;
+    app.innerHTML=`<section class="panel notice"><h2>연결을 확인해 주세요</h2><p>${esc(message[status]??message.OFFLINE)}</p>${local?button('refresh','다시 불러오기','','primary'):''}</section>`;
+}
+async function run(action='',args={}) {
+    if(busy || hidden)return;
+    const focus=document.activeElement?.dataset?.action, value=document.activeElement?.dataset?.value;
+    lock(true);
+    if(sheet.open)sheet.close();
+    const cmd=action?{action,...args,requestId:crypto.randomUUID(),revision:state.revision}:null;
+    pending=(async()=>{
+        try{
+            if(!cmd)await sync();
+            else{
+                let response;
+                try{response=await request(cmd);}
+                catch(e){
+                    if(!['TypeError','AbortError'].includes(e.name)&&e.message!=='OFFLINE')throw e;
+                    response=await request(cmd); // Identical id and revision on ambiguous delivery.
+                }
+                absorb(response,cmd);
+                const text={activate:'재배를 시작했어요.',place:'멤버가 밭을 돌보고 있어요.',release:'멤버가 쉬러 갔어요.',
+                    select:gardenPlot().nextRecipe?'다음 생산 재료를 예약했어요.':'재배 재료를 정했어요.',
+                    harvest:'재료를 수확했어요. 수령하면 재료함에 담겨요.',claim:'재료함에 담았어요.',
+                    mealSwap:'교체한 주문과 재료함을 확인해 주세요.',mealLeave:'식탁에서 나왔어요.',mealPlate:'한 접시를 올렸어요.'}[action];
+                if(text&&!hidden)toast(text);
+            }
+            if(hidden)return;
+            render();
+            if(action==='mealFinish'&&state.mealResult?.completed)completion(state.mealResult.mealId);
+        }catch(e){
+            if(hidden)return;
+            if(e.message==='MEAL_NOT_OPEN'){opened.delete(current);current='';}
+            if(!cmd||e.message==='AUTH'){fail(e.message);return;}
+            try{await sync();render();toast(message[e.message]??message.OFFLINE);}
+            catch(reload){fail(reload.message);}
+        }finally{
+            lock(false);
+            if(!hidden&&focus&&!sheet.open) [...document.querySelectorAll('button[data-action]')].find(el=>el.dataset.action===focus&&el.dataset.value===value&&!el.disabled)?.focus({preventScroll:true});
+        }
+    })();
+    return pending;
+}
+// A page navigation releases this document's meal admissions, never a different window's.
+// Serialize against the account revision, re-reading on conflicts. No tab IDs are persisted.
+async function leaveOnHide() {
+    hidden=true;
+    if(busy)await pending;
+    if(!state)return;
+    let rev=state.revision;
+    const exits=[...opened.entries()];
+    opened.clear(); current='';owner='';selected=null;
+    for(const [mealId,tabId] of exits){
+        const requestId=crypto.randomUUID();
+        for(let i=0;i<3;i++){
+            try{
+                const result=await request({action:'mealLeave',mealId,tabId,revision:rev,requestId});
+                rev=result.revision;break;
+            }catch(e){
+                if(e.message==='GARDEN_RELOAD'){
+                    try{rev=(await request()).revision;}catch{break;}
+                }else if(!['TypeError','AbortError'].includes(e.name)&&e.message!=='OFFLINE')break;
+            }
+        }
+    }
+}
+window.addEventListener('pagehide',()=>{closing=leaveOnHide();});
+window.addEventListener('pageshow',async e=>{
+    if(e.persisted){await closing;hidden=false; if(sheet.open)sheet.close(); await run();}
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!hidden&&!sheet.open&&!busy&&state)run();});
+function order() {return board()?.orders.find(o=>o.member===owner);}
+function mealAction(action,args={}){
+    if(!board()||!opened.has(current))return toast(message.MEAL_NOT_OPEN);
+    return run(action,{mealId:current,tabId:opened.get(current),...args});
+}
+function piece(v) {
+    if(!v)return null;
+    if(garden()){
+        const r=material.get(v.material);
+        return {m:r?.member,id:v.material,n:v.stage,end:state.terminalStage,name:mat(v.material),qty:Number.isSafeInteger(v.qty)?v.qty:null,mark:['seed','sprout','basket'][v.stage]??'basket'};
+    }
+    const item=steps.get(v);
+    if(!item)return {m:'?',id:v,n:0,end:0,name:v,mark:'seed'};
+    return {m:item.r.member,id:item.r.id,n:item.level,end:item.r.level,name:item.r.name,mark:item.level===item.r.level?'dish':item.level?'sprout':'seed'};
+}
+function pair(from,to){
+    const a=piece(cells()[from]),b=piece(cells()[to]);
+    return from!==to && a && b && a.id===b.id && a.n===b.n && a.n<a.end;
+}
+function firstPair(){
+    const slots=cells().map((x,i)=>i).filter(i=>cells()[i]);
+    const prioritized=[selected,...slots.filter(i=>garden()?cells()[i].plot===plot:piece(cells()[i]).m===owner),...slots];
+    for(const i of prioritized)if(i!==null){
+        const j=slots.find(n=>pair(i,n));
+        if(j!==undefined)return [i,j];
+    }
+    return null;
+}
+function mergeMove(from,to){
+    if(from===null || !cells()[from] || to===from)return;
+    const merge=Boolean(cells()[to]);
+    if(merge&&!pair(from,to))return toast(message[garden()?'GARDEN_MISMATCH':'MEAL_MISMATCH']);
+    if(garden())return run(merge?'merge':'move',{from,slot:to});
+    return mealAction(merge?'mealMerge':'mealMove',{from,to});
+}
+function clickCell(i){
+    if(selected===i){selected=null;return render();}
+    if(selected!==null&&(!cells()[i]||pair(selected,i)))return mergeMove(selected,i);
+    const data=cells()[i];
+    if(!data)return toast('먼저 옮길 조각을 고르세요.');
+    if(garden()){plot=data.plot; draft='';}
+    else owner=piece(data).m;
+    selected=i;render();
+}
+function ready() {
+    if(garden()){
+        const available=(v)=>v?.stage===state.terminalStage&&!state.plots.find(p=>p.plot===v.plot)?.pending;
+        if(selected!==null&&available(cells()[selected]))return selected;
+        const i=cells().findIndex(v=>available(v)&&v.plot===plot);
+        return i>=0?i:cells().findIndex(available);
+    }
+    if(!order()||order().plated)return -1;
+    const goal=catalog.get(order().recipeId)?.steps?.at(-1);
+    if(!goal)return -1;
+    if(selected!==null&&cells()[selected]===goal)return selected;
+    return cells().indexOf(goal);
+}
+function field() {
+    const data=cells(), count=data.filter(Boolean).length;
+    const slots=data.map((v,i)=>{
+        const part=piece(v);
+        const chosen=selected===i, same=selected!==null&&pair(selected,i);
+        const units=part?.qty!=null?` · 재료 ${part.qty}개`:'';
+        const title=part?`${i+1}번 칸 ${who(part.m)} ${part.name} ${part.n}단계${units}${part.n===part.end?' 완성':''}`:`${i+1}번 빈칸`;
+        const cls=['cell',part?'filled '+part.m:'',chosen?'chosen':'',same?'match':'',part&&part.n===part.end?'ready':''].join(' ');
+        return button('cell',part?`${icon(part.mark)}${part.qty!=null?`<span class="qty">×${part.qty}</span>`:''}<span>${esc(who(part.m))} ${part.n}</span>`:'<span class="empty">·</span>',i,cls,true,
+            `aria-label="${esc(title)}" title="${esc(title)}" aria-pressed="${chosen}" data-filled="${!!part}" data-level="${part?.n??''}" data-qty="${part?.qty??''}"`);
+    }).join('');
+    const info=piece(data[selected]);
+    const tip=info ? `${info.name}${info.qty!=null?` · 재료 ${info.qty}개`:''} · ${info.n}/${info.end}단계${info.n===info.end?' 완성':' · 같은 조각을 눌러 합성'}` :
+        count===data.length?'칸이 가득 찼어요. 합성하거나 완성품을 꺼내세요.':'조각을 고른 뒤 같은 조각에 합치거나 빈칸으로 옮기세요.';
+    return `<section class="panel play">
+    <div class="row"><h2>${garden()?'수확 바구니':'요리 작업대'}</h2><span class="tag">${count} / ${data.length}칸</span></div>
+    <p class="hint">${esc(tip)}</p>
+    <div class="grid" aria-label="${garden()?'조각 합성':'식사 준비'}">${slots}</div>
+    <div class="actions">
+    ${button(garden()?'merge':'mealMerge','한 쌍 합성','','mint',!!firstPair())}
+    ${button(garden()?'harvest':'mealPlate',garden()?'수확':'한 접시 올리기','','primary',ready()>=0)}
+    </div></section>`;
+}
+function currentMenu(p){
+    const win=state.meal.windows.find(w=>w.slot===preview)??state.meal.windows.find(w=>w.canEnter)??state.meal.windows.find(w=>w.opensAt>state.serverTime)??state.meal.windows[0];
+    const goal=win?.recipes.map(k=>catalog.get(k)).find(r=>r?.member===p.member);
+    const options=[...catalog.values()].filter(r=>r.member===p.member);
+    const target=options.find(r=>r.id===draft)?.id??p.nextRecipe??p.recipe;
+    return `<div class="recipe">
+    <label for="recipe">재배할 재료</label>
+    <select id="recipe">${options.map(r=>`<option value="${esc(r.id)}" ${r.id===target?'selected':''}>${esc(r.name)} 재료${goal?.id===r.id?' · '+times[win.slot]+' 주문':''}</option>`).join('')}</select>
+    ${button('select',p.active||p.charge?'다음 재배 예약':'재료 선택','','',!p.pending)}
+    </div>${goal?`<div class="row menu"><span>${times[win.slot]} 주문 · <strong>${esc(goal.name)}</strong></span>${button('target','주문에 맞추기',goal.id,'link',!p.pending)}</div>`:''}`;
+}
+function gardenPanel() {
+    const p=gardenPlot(), unlocked=state.plots.filter(p=>p.member);
+    const plots=unlocked.map(x=>button('plot',`${member(x.member)}<b>${esc(who(x.member))}</b><small>${x.pending?'수령 대기':x.charge||x.available?'꺼내기':x.active?'재배 중':'준비'}</small>`,x.plot,'choice',true,`aria-pressed="${p.plot===x.plot}"`)).join('');
+    const pendingClaim=state.plots.filter(x=>x.pending).map(x=>`<div class="receipt row"><strong>${esc(mat(x.pending.material))} × ${x.pending.qty}</strong>
+    ${button('claim','수령',x.plot,'primary')}</div>`).join('');
+    const draw=p.charge>0||p.available>0;
+    let text=p.charge?`남은 조각 ${p.charge}개`:p.available?`수확 가능 · 재료 ${p.available}개`:p.active?`다음 생산까지 ${pretty(p.untilNextMs)}`:'재료를 고르고 재배를 시작해요.';
+    return `<div class="layout">
+    <section class="panel work">
+    <div class="row"><h2>멤버의 밭</h2><small>${unlocked.length}곳 열림 · ${state.plots.length-unlocked.length}곳 잠김</small></div>
+    <div class="choices">${plots}</div>
+    <div class="feature ${esc(p.member)}">
+      ${icon('sprout')}<div><small>${p.plot}번 밭 · ${esc(who(p.member))}${p.helper?'와 함께':''}</small><h3>${esc(food(p.recipe))} 재료</h3>
+      <p>${esc(text)}</p></div>
+    </div>
+    ${pendingClaim}
+    <div class="actions">
+    ${p.active?button('draw','조각 꺼내기','','primary',draw&&!p.pending&&state.board.includes(null)):
+              button('activate','재배 시작','','primary',!p.pending)}
+    ${button(p.helper?'release':'place',p.helper?'도움 마치기':'돌보기 맡기기','','',!p.pending&&(p.helper||!p.available))}
+    </div>
+    ${!p.helper?'<small>돌보기를 맡기면 다음 식사 일정의 주문 재료가 자동으로 선택돼요.</small>':''}
+    ${currentMenu(p)}
+    ${p.nextRecipe?`<p class="note">지금 조각을 다 꺼낸 뒤 ${esc(food(p.nextRecipe))} 재료로 바뀌어요.</p>`:''}
+    <div class="lesson"><b>수확하는 법</b><span>같은 재료의 같은 단계끼리 합쳐 ${state.terminalStage}단계가 되면 수확하세요. 수령한 재료는 식사 준비에 쓸 수 있어요.</span></div>
+    </section>${field()}</div>`;
+}
+function mealList(){
+    const wins=state.meal.windows.map(w=>{
+        const own=opened.has(w.mealId);
+        const status=w.completed?'함께 먹었어요':own?'열린 식탁':w.canEnter?(w.started?'재입장 가능':'입장 가능'):w.open?'입장 불가':w.opensAt>state.serverTime?'예정':'마감';
+        const items=w.recipes.map(id=>{
+            const r=catalog.get(id);
+            return `<li>${member(r.member)}<span>${esc(who(r.member))}</span><strong>${esc(r.name)}</strong></li>`;
+        }).join('');
+        return `<section class="panel window${w.canEnter||own?' open':''}">
+        <div class="row"><h2>${times[w.slot]}</h2><span class="tag">${status}</span></div>
+        <p>${time(w.opensAt)} – ${time(w.closesAt)} <small>기기 시간</small></p><ul class="plates">${items}</ul>
+        ${own?button('resume','계속 준비하기',w.mealId,'primary'):
+          w.canEnter?button('mealEnter',times[w.slot]+(w.started?' 이어 하기':' 입장'),w.slot,'primary'):
+          w.completed?button('completion','완료 내역',w.mealId):button('preview','텃밭에서 준비',w.slot,'',w.opensAt>state.serverTime)}
+        </section>`;
+    }).join('');
+    const older=state.meal.boards.filter(b=>opened.has(b.mealId)&&!state.meal.windows.some(w=>w.mealId===b.mealId));
+    const past=state.meal.results;
+    return `<div class="row intro"><h2>무엇을 준비할까요?</h2><small>입장 후 주문을 바꿀 수 있어요.</small></div>
+    ${older.map(b=>button('resume',`${b.day} ${times[b.slot]} 계속 준비하기`,b.mealId,'mint')).join('')}
+    <div class="windows">${wins}</div>${past.length?`<section class="panel history"><h2>식사 기록</h2>${past.slice().reverse().map(r=>`<div class="row"><span>${r.day} · ${times[r.slot]}</span>${button('completion',r.completed?'함께 먹기 완료':'마감 정리',r.mealId,'link')}</div>`).join('')}</section>`:''}`;
+}
+function orderButtons(b) {
+    return b.orders.map(o=>{
+        const r=catalog.get(o.recipeId),qty=state.stock[r.material]??0;
+        return `<div class="order${owner===o.member?' active':''}">
+        ${button('order',member(o.member)+`<span><b>${esc(who(o.member))} · ${esc(r.name)}</b><small>${o.plated?'상차림 완료':`목표 ${r.level}단계 · 재고 ${qty}`}</small></span>`,o.member,'pick',true,`aria-pressed="${owner===o.member}" data-member="${esc(o.member)}" data-level="${r.level}" data-plated="${o.plated}" data-recipe="${esc(r.id)}"`)}
+        ${button('mealSupply',o.plated?'완료':'공급',o.member,'supply',!o.plated&&qty>0&&b.cells.includes(null),`aria-label="${esc(who(o.member))} 재료 공급"`)}
+        </div>`;
+    }).join('');
+}
+function mealPanel(){
+    const b=board(),o=order(),r=catalog.get(o.recipeId);
+    const served=b.orders.filter(o=>o.plated).length;
+    const held=r.steps.map((id,level)=>level&&state.meal.carry[id]?button('mealTake',`${level}단계 꺼내기 · ${state.meal.carry[id]}`,level,'',!o.plated&&b.cells.includes(null)):'').join('');
+    const wait=!o.plated&&!state.stock[r.material] && ready()<0;
+    return `<div class="row mealTop"><span>${button('list','끼니 선택','','link')} ${times[b.slot]} · ${b.afterCutoff?'계속 준비 중':time(b.closesAt)+' 입장 마감'}</span>${button('mealLeave','나가기')}</div>
+    ${b.afterCutoff?'<p class="note">입장이 마감됐어요. 이 창에서 계속 준비할 수 있어요. 창을 닫거나 새로고침하면 다시 들어올 수 없어요.</p>':''}
+    <div class="layout"><section class="panel work">
+    <div class="row"><h2>오늘의 주문</h2><span class="tag">${served} / ${b.orders.length}접시</span></div>
+    <div class="orders">${orderButtons(b)}</div>
+    <div class="row"><h3>${esc(r.name)}</h3>${button('recipeInfo','레시피','','link')}</div>
+    <div class="steps">${r.steps.map((s,i)=>`<span class="${b.cells.includes(s)?'on':''}">${i}단계 <b>${b.cells.filter(id=>id===s).length}</b></span>`).join('')}</div>
+    ${held?`<div class="tools">${held}</div>`:''}
+    ${wait?`<div class="row"><small>첫 재료가 떨어졌어요.</small>${button('source','텃밭 보기',r.id,'link')}</div>`:''}
+    ${!o.plated?`<div class="row menu"><small>${o.swap.recipeId?'교체 후보 · '+esc(food(o.swap.recipeId)):esc(message[o.swap.reason]??'교체 가능한 메뉴가 없어요.')}</small>${button('swapInfo','메뉴 교체','','',!!o.swap.recipeId)}</div>`:''}
+    ${button('mealFinish','함께 먹기','','primary full',served===b.orders.length)}
+    </section>${field()}</div>`;
+}
+function render(){
+    if(!state)return;
+    $('#count').textContent=total(state.stock)+total(state.meal.carry);
+    $('[data-action=stock]').disabled=false;
+    $('#revision').textContent=`서버 응답 ${time(state.serverTime)} · 저장 번호 ${state.revision}`;
+    const nav=button('tab',icon('sprout')+'텃밭','garden','',true,`aria-pressed="${garden()}"`)+button('tab',icon('dish')+'식사 준비','meal','',true,`aria-pressed="${!garden()}"`);
+    app.innerHTML=`<div class="bar"><nav aria-label="플레이 모드">${nav}</nav><small>누적 수령 ${state.harvested}개</small></div>`+
+      (garden()?gardenPanel():board()?mealPanel():mealList());
+    app.dataset.revision=state.revision;app.dataset.screen=garden()?'C095':board()?'C021':'C025';
+}
+function stock(){
+    const basic=Object.entries(state.stock).filter(([,n])=>n>0).map(([k,n])=>[mat(k),n]);
+    const carry=Object.entries(state.meal.carry).filter(([,n])=>n>0).map(([k,n])=>[steps.has(k)?`${steps.get(k).r.name} ${steps.get(k).level}단계`:k,n]);
+    function group(name,rows){
+        return `<h3>${name}</h3>${rows.length?rows.map(([id,n])=>`<div class="row line">${esc(id)}<b>× ${n}</b></div>`).join(''):'<p>아직 담긴 재료가 없어요.</p>'}`;
+    }
+    popup('재료함',group('첫 재료',basic)+group('보관한 요리 조각',carry));
+}
+function completion(id){
+    const r=state.meal.results.find(r=>r.mealId===id);
+    if(!r)return;
+    popup(r.completed?'함께 잘 먹었어요!':'이번 준비를 마쳤어요',`<div class="feature">${icon(r.completed?'dish':'basket')}<div><strong>${r.day} ${times[r.slot]}</strong>
+    <p>${r.completed?'함께 먹기 완료':'상차림 미완료'}</p></div></div>
+    ${r.recipes.map(k=>`<div class="row line"><span>${esc(who(catalog.get(k)?.member))}</span><strong>${esc(food(k))}</strong></div>`).join('')}
+    <p>남은 재료와 요리 조각은 재료함에서 확인할 수 있어요.</p>${button('stock','재료함 보기','','primary full')}`);
+}
+function recipeInfo(){
+    const r=catalog.get(order().recipeId);
+    popup(`${who(owner)}의 주문`, `<h3>${esc(r.name)}</h3><p>같은 요리의 같은 단계 2개를 합쳐 다음 단계로 만드세요. 마지막 단계가 되면 접시에 올릴 수 있어요.</p>
+    ${r.steps.map((id,i)=>`<div class="row line">${i===r.level?'완성':i?'중간':'첫 재료'} · ${i}단계 <b>작업대 ${cells().filter(x=>x===id).length}개</b></div>`).join('')}`);
+}
+function switchMeal(id){
+    if(!opened.has(id))return;
+    current=id;page='meal';owner=board().orders.find(o=>!o.plated)?.member??board().orders[0].member;
+    selected=null;render();
+}
+function plotAt(id){
+    plot=Number(id);draft='';selected=null;page='garden';render();
+}
+async function checkLeave(){
+    // A tab can stay open without input across cutoff. Confirm against the server before closing it.
+    const id=current;
+    await run();
+    if(hidden||!state||!id||id!==current||!board())return;
+    if(board().afterCutoff)return popup('식탁에서 나갈까요?',`<p>지금 나가면 이번 식사 준비에 다시 들어올 수 없어요.</p><div class="actions">${button('dismiss','계속 준비하기','','primary')}${button('leaveYes','나가기')}</div>`);
+    return mealAction('mealLeave');
+}
+function act(el) {
+    if(busy||hidden||el.disabled)return;
+    const {action:a,value:v}=el.dataset;
+    if(a==='refresh')return run();
+    if(a==='dismiss')return sheet.close();
+    if(!state)return;
+    const p=gardenPlot();
+    switch(a) {
+    case 'tab':page=v;selected=null;render();break;
+    case 'plot':plotAt(v);break;
+    case 'preview':preview=v;plotAt(plot);break;
+    case 'target':draft=v;render();$('#recipe').focus();break;
+    case 'source':
+        preview=board().slot;plotAt(state.plots.find(p=>p.member===catalog.get(v).member).plot);
+        draft=v;render();break;
+    case 'select':return run('select',{plot,recipe:$('#recipe').value});
+    case 'activate':return run(a,{plot});
+    case 'place':case 'release':return run(a,{member:p.member});
+    case 'draw':return run(a,{plot,slot:state.board.indexOf(null)});
+    case 'cell':clickCell(Number(v));break;
+    case 'merge':case 'mealMerge':{
+        const pair=firstPair();
+        if(pair)return mergeMove(...pair);
+        break;}
+    case 'harvest':{
+        const slot=ready();
+        if(slot>=0){plot=state.board[slot].plot;draft='';return run(a,{slot});}
+        break;}
+    case 'claim':return run(a,{harvestId:state.plots.find(x=>x.plot===Number(v)).pending.harvestId});
+    case 'stock':return stock();
+    case 'list':current='';owner='';selected=null;render();break;
+    case 'resume':switchMeal(v);break;
+    case 'mealEnter':return run(a,{slot:v});
+    case 'mealLeave':return checkLeave();
+    case 'leaveYes':return mealAction('mealLeave');
+    case 'order':owner=v;selected=null;render();break;
+    case 'mealSupply':owner=v;return mealAction(a,{member:owner});
+    case 'mealTake':return mealAction(a,{member:owner,level:Number(v)});
+    case 'mealPlate':if(ready()>=0)return mealAction(a,{member:owner,cell:ready()});break;
+    case 'mealFinish':return mealAction(a);
+    case 'swapInfo':{
+        const o=order(),s=o.swap;
+        if(!s.recipeId)return;
+        return popup('메뉴를 교체할까요?',`<p>${esc(who(o.member))}의 주문</p><h3>${esc(food(o.recipeId))} → ${esc(food(s.recipeId))}</h3>
+        <p>남은 합성 ${s.remainingMerges}회 · 필요한 자리 ${s.requiredCells}칸</p><p>기존 주문의 조각은 재료함으로 돌아가고, 원래 주문은 내일 같은 끼니에 나와요.</p>
+        ${button('mealSwap','이 메뉴로 교체',s.recipeId,'primary full')}`);}
+    case 'mealSwap':return mealAction(a,{member:owner,recipeId:v});
+    case 'recipeInfo':return recipeInfo();
+    case 'completion':return completion(v);
+    }
+}
+document.addEventListener('change',e=>{if(e.target.id==='recipe')draft=e.target.value;});
+document.addEventListener('click',e=>{
+    const el=e.target.closest('button[data-action]');
+    if(el)act(el);
+});
+let drag=null, clickedAfterDrag=false;
+app.addEventListener('pointerdown',e=>{
+    const el=e.target.closest('.cell.filled');
+    if(!el || busy || e.button!==0 || !e.isPrimary)return;
+    drag={el,id:e.pointerId,i:Number(el.dataset.value),x:e.clientX,y:e.clientY,moved:false};
+    el.setPointerCapture(e.pointerId);
+});
+app.addEventListener('pointermove',e=>{
+    if(!drag||drag.id!==e.pointerId)return;
+    if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<9)return;
+    drag.moved=true;drag.el.classList.add('dragging');
+    const target=document.elementFromPoint(e.clientX,e.clientY)?.closest('.cell');
+    app.querySelectorAll('.drop').forEach(el=>el.classList.remove('drop'));
+    if(target&&target!==drag.el)target.classList.add('drop');
+});
+function endPointer(e){
+    if(!drag||drag.id!==e.pointerId)return;
+    const src=drag;drag=null;
+    src.el.classList.remove('dragging');
+    app.querySelectorAll('.drop').forEach(el=>el.classList.remove('drop'));
+    if(!src.moved||e.type!=='pointerup')return;
+    clickedAfterDrag=true;
+    setTimeout(()=>{clickedAfterDrag=false;},300);
+    const target=document.elementFromPoint(e.clientX,e.clientY)?.closest('.cell');
+    if(target&&!busy)mergeMove(src.i,Number(target.dataset.value));
+}
+app.addEventListener('pointerup',endPointer);
+app.addEventListener('pointercancel',endPointer);
+app.addEventListener('click',e=>{if(clickedAfterDrag){clickedAfterDrag=false;e.preventDefault();e.stopPropagation();}},true);
+sheet.addEventListener('close',()=>lastFocus?.focus?.({preventScroll:true}));
+if(local)run();else{fail('BLOCKED');lock(false);}
+})();
