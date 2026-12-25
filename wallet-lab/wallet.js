@@ -65,7 +65,7 @@ function reconcile(p) {
 async function getJSON(url,body) {
   if(!local)throw Error('BLOCKED');
   const headers={};
-  if(url.startsWith(path)) {
+  if(url.startsWith(path)||url.startsWith(shopApi)) {
     if(!account)throw Error('AUTH');
     headers['X-Daily-Account']=account;
   }
@@ -111,7 +111,7 @@ function lock(on) {
 }
 function fail(reason) {
   close();data=null;selected=null;lastNote='';warning='';
-  if(reason==='AUTH'){account=null;pending=null;source='';kind='';tab='entries';}
+  if(reason==='AUTH'){resetShop();account=null;pending=null;source='';kind='';tab='entries';}
   const msg=reason==='AUTH'?'로그인 상태가 바뀌었어요. 로컬 검수 계정으로 다시 연결해 주세요.':
     pending?'요청이 처리됐는지 아직 알 수 없어요. 이 탭에서 같은 요청으로 확인하세요.':
     reason==='INVALID'?'지갑 수량이나 기간을 확인할 수 없어요. 서버 기록을 다시 확인해 주세요.':
@@ -246,7 +246,8 @@ function spending() {
     <b>${gem(o.cost)}</b>${icon('next')}`,'row',o.id,warning?'disabled':'')).join('');
   return `<div class="line"><h2 class="grow">사용할 항목</h2><small>유료 다이아 우선</small></div>
     ${offers||'<p class="empty pane">현재 사용할 수 있는 검수 항목이 없어요.</p>'}
-    <p>서버에서 최신 가격과 잔액을 확인한 뒤 사용 여부를 정해요. 이 화면에서는 실제 결제나 환불을 신청할 수 없어요.</p>`;
+    <p>서버에서 최신 가격과 잔액을 확인한 뒤 사용 여부를 정해요. 이 화면에서는 실제 결제나 환불을 신청할 수 없어요.</p>
+    ${shopEnabled?button('shop','모의 상점 보기','secondary'):''}`;
 }
 function askSpend(o,note) {
   selected={...o};
@@ -264,7 +265,242 @@ function askSpend(o,note) {
     controls(button('close','취소'),lack?button('shop','상점으로','primary'):button('confirm',amount(o.cost)+' 사용','primary')));
   sheet.dataset.screen=lack?'G059':'G01-02';
 }
-function shop() {
+const shopEnabled=local&&location.search==='?shop=1';
+const shopApi='/daily/shop';
+let shopPending=null,shopItem=null,shopRecord=null,shopOrigin='catalog';
+function resetShop(){shopPending=shopItem=shopRecord=null;shopOrigin='catalog';}
+function expectShop(ok){if(!ok)throw Error('SHOP_INVALID');}
+function validateQuote(q){
+  expectShop(q&&q.accountId===account&&q.currency==='KRW'&&q.market==='KR'&&text(q.productId)&&
+    num(q.quantity)&&q.quantity>0&&num(q.unitMinor)&&q.unitMinor>0&&num(q.totalMinor)&&num(q.paid)&&q.paid>0&&num(q.bonus)&&
+    (q.stock===null||num(q.stock)&&num(q.stockNeeded)&&q.stock>=q.stockNeeded)&&
+    q.totalMinor===q.unitMinor*q.quantity+(q.gift?.feeMinor??0)&&
+    (!q.gift||q.gift.regionAllowed===true&&num(q.stock)&&num(q.gift.feeMinor)&&num(q.gift.quantity)&&q.gift.quantity>0&&num(q.stockNeeded)&&q.stockNeeded===q.gift.quantity*q.quantity));
+}
+function validateShopProduct(x){
+  const p=x?.product;
+  expectShop(p&&text(p.id)&&text(x.title)&&p.currency==='KRW'&&p.market==='KR'&&num(p.paid)&&num(p.bonus)&&num(p.amountMinor));
+  if(x.status==='READY'){
+    validateQuote(x.quote);expectShop(x.quote.productId===p.id);
+  } else expectShop(['SOLD_OUT','REGION_BLOCKED','UNAVAILABLE'].includes(x.status)&&!x.quote);
+}
+function validateShopOrder(x,id){
+  const {order:o,evidence:e}=x;
+  expectShop(o&&text(o.id)&&(!id||o.id===id)&&text(x.title)&&x.sample===false&&time(o.expiresAt)&&
+    o.status.toUpperCase()===x.status&&(x.shipment==='NONE'||x.shipment==='UNCONFIRMED')&&
+    ['EXPIRED','CANCELED','WAITING'].includes(x.status)&&e?.accountId===account&&
+    e.approval===null&&e.shipmentRequested===false&&Array.isArray(e.grants)&&e.grants.length===0);
+  validateQuote(o.quote);
+}
+async function shopRequest(query,body) {
+  if(!shopEnabled||!account)throw Error('AUTH');
+  await identify();
+  const epoch=generation;
+  const result=await getJSON(shopApi+query,body);
+  await identify();
+  if(epoch!==generation)throw Error('OFFLINE');
+  return result;
+}
+const store={
+  async read({view,id,quantity}){
+    const list=view==='catalog'||view==='orders';
+    const cmd=view==='product'?{action:'quote',id,quantity}:{action:'check',orderId:id};
+    const x=await shopRequest(list?'?view='+view:'',list?undefined:JSON.stringify(cmd));
+    if(list){
+      expectShop(Array.isArray(x));
+      for(const row of x)view==='catalog'?validateShopProduct(row):validateShopOrder(row);
+    } else if(view==='product'){
+      validateShopProduct(x);
+      expectShop(x.product.id===id&&(!x.quote||x.quote.quantity===quantity));
+    } else validateShopOrder(x,id);
+    return x;
+  },
+  async command(cmd) {
+    if(!shopPending)shopPending=Object.freeze({action:cmd.action,body:JSON.stringify(cmd)});
+    const prior=shopPending;
+    let result;
+    try{
+      result=await shopRequest('',prior.body);
+      const request=JSON.parse(prior.body);
+      if(prior.action==='cancel'){
+        expectShop(['CANCELED','EXPIRED'].includes(result.status)&&request.orderId===result.id);
+      } else if(['RECONFIRM','STOCK_CHANGED'].includes(result.status)){
+        validateQuote(result.quote);
+        expectShop(result.quote.productId===request.quote.productId&&result.quote.quantity===request.quote.quantity);
+      } else if(['WAITING','EXISTING'].includes(result.status))expectShop(text(result.id));
+      else expectShop(['SOLD_OUT','REGION_BLOCKED','UNAVAILABLE'].includes(result.status)&&!result.quote&&!result.id);
+    }catch(e){
+      if(e.status)shopPending=null;
+      throw e;
+    }
+    shopPending=null;
+    return result;
+  }
+};
+const shopStatus={
+  EXPIRED:['기한 만료','대기 시간이 끝났어요. 새 요청 전 최신 조건과 재고를 확인하세요.'],
+  WAITING:['모의 대기','대기 중인 검수 건이에요. 같은 건 재조회로 최신 상태를 확인하세요.'],
+  CANCELED:['모의 취소','대기 요청을 취소했어요. 지갑 잔액은 그대로예요.'],
+};
+const krw=n=>format.format(n)+'원';
+const pack=(p)=>'유료 '+amount(p.paid)+' · 보너스 '+amount(p.bonus);
+const disclaimer='<p class="shop-notice">모의 검수 전용 · 실제 결제·지급·배송 없음</p>';
+function shopPanel(view,screen,heading,body) {
+  popup('shop-'+view,'모의 '+heading,disclaimer+body);
+  sheet.dataset.screen=screen;
+}
+function shopList(tab,rows) {
+  const catalog=tab==='catalog';
+  const nav=`<nav aria-label="모의 상점 메뉴">${button('catalog','상품 예시','','',pressed(catalog))}
+    ${button('orders','구매 내역','','',pressed(!catalog))}</nav>`;
+  const items=rows.map(x=>{
+    if(!catalog) {
+      const status=shopStatus[x.status][0];
+      return button('order',`<span class="grow"><b class="label">${esc(x.title)}</b>
+        <small>검수 세션 · ${esc(x.order.id)}</small></span>
+        <b class="shop-status">${status}</b>${icon('next')}`,'row',x.order.id);
+    }
+    const {product:p,status,openId}=x,live=status==='READY';
+    const badge=openId?'대기 건 보기':status==='SOLD_OUT'?'품절':live?krw(p.amountMinor):'검수 불가';
+    return button('product',`<span class="mark ${p.gift?'adjustment':'credit'}">${icon(p.gift?'ticket':'gem')}</span>
+      <span class="grow"><b class="label">${esc(x.title)}</b><small>${pack(p)}</small>
+      <small>${esc(p.priceVersion)} · ${p.gift?'사은품 재고 '+amount(p.stock):'일반 팩'}</small></span>
+      <b class="shop-status">${badge}</b>${icon('next')}`,'row',p.id,!live&&!openId?'disabled':'');
+  }).join('');
+  shopPanel(tab,'G045','상점',nav+'<div class="stack shop-rows">'+(items||'<p class="empty">아직 검수 내역이 없어요.</p>')+'</div>'+
+    '<small>예시 금액은 KRW 기준이에요. 임시 서버를 닫으면 이번 검수 내역이 사라져요.</small>'+
+    button('return',selected?'가격 다시 확인':'지갑으로 돌아가기','secondary'));
+}
+function shopTerms(q) {
+  const rows=[['단가 × 수량',krw(q.unitMinor)+' × '+q.quantity],['구성',pack(q)]];
+  if(q.gift)rows.push(['사은품 예시',amount(q.stockNeeded)+' / 견적 당시 '+amount(q.stock)],
+    ['조건','KR 한정 · '+esc(q.gift.conditionsVersion)+' · 배송비 예시 '+krw(q.gift.feeMinor)]);
+  rows.push(['예시 합계','<strong class="shop-total">'+krw(q.totalMinor)+'</strong>'],
+    ['적용 조건','KRW · '+esc(q.priceVersion)+' · '+esc(q.policyVersion)]);
+  return meta(rows);
+}
+function shopDetail(x,confirming=false,note='') {
+  shopItem=x;
+  const q=x.quote;
+  if(!q) {
+    const msg=x.status==='SOLD_OUT'?'재확인 중 품절됐어요. 모의 대기는 생성되지 않았어요.':'현재 이 상품의 조건을 확인할 수 없어요.';
+    shopPanel('unavailable','G050', '상품 확인','<p class="warning" role="alert">'+msg+'</p>'+button('catalog','목록으로'));
+    return;
+  }
+  const quantity=`<div class="shop-qty">
+    ${button('less','−','','','aria-label="수량 줄이기" '+(q.quantity===1?'disabled':''))}
+    <output aria-live="polite">수량 ${q.quantity}</output>
+    ${button('more','+','','','aria-label="수량 늘리기" '+(q.stock!==null&&q.stockNeeded+(q.gift?.quantity??1)>q.stock?'disabled':''))}
+    </div>`;
+  const terms='<h3>'+esc(x.title)+'</h3>'+shopTerms(q);
+  shopPanel(confirming?'confirm':'product',confirming?'G047':'G046',confirming?'조건 확인':'상품 상세',
+    (note?'<p class="warning" role="alert">'+esc(note)+'</p>':'')+terms+
+    (confirming?'<p>임시 서버에 대기 예시 한 건을 만들어요. 승인이나 지급은 진행하지 않아요.</p>':quantity)+
+    controls(button('close',confirming?'돌아가기':'목록으로'),confirming?
+      button('reserve','모의 대기 요청','primary'):button('review','조건 확인','primary')));
+}
+function shopOrder(record,canceling=false) {
+  shopRecord=record;
+  const {order,status,shipment,evidence}=record;
+  const [heading,note]=shopStatus[status];
+  const cancelable=status==='WAITING'&&order.status==='Waiting';
+  if(canceling&&cancelable){
+    shopPanel('cancel','G051','대기 취소',`<h3>${esc(record.title)}</h3><code>${esc(order.id)}</code>
+      <p>검수 세션의 대기 기록을 취소할까요?${order.quote.gift?' 예시 재고도 돌려놓아요.':''}</p>`+
+      controls(button('close','대기 유지'),button('cancel-wait','모의 취소 확인','primary')));
+    return;
+  }
+  const statusRows=[['대조 번호',esc(order.id)],['승인 기록','없음'],
+    ['지급 기록',evidence.grants.length+'건']];
+  if(cancelable)statusRows.push(['대기 종료',stamp(order.expiresAt)]);
+  if(shipment!=='NONE')statusRows.push(['배송 요청 기록','없음']);
+  const view=`<div class="stack shop-summary" data-status="${esc(status)}">
+      <small>검수 세션 · ${esc(record.title)}</small>
+      <h3>${heading}</h3><p>${note}</p></div>`;
+  const info='<details><summary>모의 조건 보기</summary>'+shopTerms(order.quote)+'</details>';
+  shopPanel('order','G051','내역 상세',view+meta(statusRows)+info+
+    controls(button('orders','구매 내역'),button('check-order','같은 건 재조회','secondary'))+
+    (cancelable?button('ask-cancel','모의 대기 취소'):''));
+}
+function showUncertain(){
+  shopPanel('pending','G058','확인 대기',
+    '<p class="warning" role="alert">응답이 끊겨 처리 상태를 알 수 없어요. 같은 요청으로만 확인할 수 있어요.</p>'+
+    '<p>닫아도 이 탭에서 다시 확인할 수 있어요. 페이지를 새로 열면 먼저 구매 내역을 확인하세요.</p>'+
+    button('retry-shop','같은 요청으로 확인','secondary'));
+}
+async function shop(action='catalog',value='') {
+  if(busy||!data||!shopEnabled||pending)return;
+  if(shopPending&&action!=='retry-shop'){
+    if(action==='close'){
+      const id=selected?.id;
+      await load(rangeOf(data.period),id);
+      if(data&&!id)focusAction('shop');
+      return;
+    }
+    showUncertain();
+    return;
+  }
+  if(shopPending)action=shopPending.action==='reserve'?'reserve':'cancel-wait';
+  const state=mode.slice(5);
+  if(action==='close') {
+    if(state==='confirm'){shopDetail(shopItem);return;}
+    if(state==='cancel'){shopOrder(shopRecord);return;}
+    action=['catalog','orders'].includes(state)?'return':state==='order'?shopOrigin:'catalog';
+  }
+  if(action==='return'){
+    const id=selected?.id;
+    shopItem=shopRecord=null;
+    await load(rangeOf(data.period),id);
+    if(data&&!id)focusAction('shop');
+    return;
+  }
+  if(action==='review'&&state==='product'){shopDetail(shopItem,true);return;}
+  if(action==='ask-cancel'&&state==='order'){shopOrder(shopRecord,true);return;}
+  let paint;
+  const open=async id=>{
+    const record=await store.read({view:'order',id});
+    return ()=>shopOrder(record);
+  };
+  lock(true);
+  try {
+    if(action==='catalog'||action==='orders'){
+      const rows=await store.read({view:action});
+      shopOrigin=action;
+      paint=()=>shopList(action,rows);
+    } else if(['product','less','more'].includes(action)){
+      const id=action==='product'?value:shopItem.product.id;
+      const quantity=action==='product'?1:shopItem.quote.quantity+(action==='more'?1:-1);
+      const item=await store.read({view:'product',id,quantity});
+      paint=item.openId?await open(item.openId):()=>shopDetail(item);
+    } else if(action==='order'||action==='check-order'){
+      paint=await open(action==='order'?value:shopRecord.order.id);
+    } else if(action==='reserve'&&(state==='confirm'||shopPending)) {
+      const previous=shopItem.quote;
+      const result=await store.command(shopPending?null:{action,requestId:crypto.randomUUID(),quote:previous});
+      if(result.id)paint=await open(result.id);
+      else {
+        const note=result.status==='RECONFIRM'?'조건이 바뀌었어요. '+krw(previous.totalMinor)+' → '+krw(result.quote.totalMinor)+'을 다시 확인하세요.':
+          result.status==='STOCK_CHANGED'?'재고가 달라졌어요. 조건을 다시 확인하세요.':'';
+        paint=()=>shopDetail({...shopItem,...result},false,note);
+      }
+    } else if(action==='cancel-wait'&&(state==='cancel'||shopPending)) {
+      const result=await store.command(shopPending?null:{action:'cancel',orderId:shopRecord.order.id,requestId:crypto.randomUUID()});
+      paint=await open(result.id);
+    }
+  } catch(e) {
+    if(e.message==='AUTH')paint=()=>fail('AUTH');
+    else if(shopPending)paint=showUncertain;
+    else paint=()=>shopPanel('unavailable','G058','조회 대기',
+      '<p class="warning" role="alert">최신 조건과 모의 기록을 다시 확인해 주세요.</p>'+controls(button('return','지갑으로'),button('orders','구매 내역')));
+  } finally {lock(false);}
+  paint?.();
+}
+sheet.addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||!mode.startsWith('shop-'))return;
+  e.preventDefault();
+  if(!busy&&!e.repeat)shop('close');
+});
+function walletGuide() {
   popup('shop','다이아 상점 · 검수용',
     '<p class="warning">실제 상품과 결제는 연결하지 않았어요.</p>'+
     '<p>돌아갈 때 사용 대상의 가격과 잔액을 새로 확인해요. 사용하려면 다시 동의해야 해요.</p>'+
@@ -315,6 +551,7 @@ function onAction(el) {
   const {action,value}=el.dataset;
   if(action==='retry'||action==='refresh'){load(data?rangeOf(data.period):null);return;}
   if(!data)return;
+  if(mode.startsWith('shop-')){shop(action,value);return;}
   switch(action) {
     case 'tab':tab=value;lastNote='';render();focusAction('tab',tab);break;
     case 'custom': {
@@ -330,13 +567,13 @@ function onAction(el) {
     case 'offer':
       selected=data.offers.find(o=>o.id===value);load(rangeOf(data.period),value);break;
     case 'close':close();selected=null;break;
-    case 'shop':shop();break;
+    case 'shop':if(shopEnabled)shop();else walletGuide();break;
     case 'return':if(selected)load(rangeOf(data.period),selected.id);break;
     case 'confirm':if(mode==='confirm'&&selected&&!pending)load(rangeOf(data.period),selected.id,true);break;
   }
 }
 document.addEventListener('click',e=>{const button=e.target.closest('[data-action]');if(button)onAction(button);});
-sheet.addEventListener('cancel',e=>{e.preventDefault();if(!busy){close();selected=null;}});
+sheet.addEventListener('cancel',e=>{e.preventDefault();if(busy)return;if(mode.startsWith('shop-'))shop('close');else{close();selected=null;}});
 main.addEventListener('change',e=>{
   if(!data||busy||!['source','kind'].includes(e.target.id))return;
   source=$('#source').value;kind=$('#kind').value;$('#ledger').innerHTML=entries();

@@ -89,3 +89,17 @@ body:has([aria-busy=true]) {cursor:progress}
 [hidden] {display:none!important}
 @media(max-width:375px){#app {padding-inline:10px}.balance {padding:12px}.row {padding:9px;gap:7px}.row .mark{width:32px;height:32px}.row>.next{display:none}.preset {gap:5px}input[type=date]{font-size:13px;padding-inline:3px}.pane {padding:11px}.controls {gap:5px}}
 @media(forced-colors:active){button[aria-pressed=true]{outline:2px solid currentColor}}
+/* G02 · local shop review */
+.shop-notice {padding:8px 5px;background:#eae4ff;color:#4a367b;text-align:center;font-size:13px;font-weight:750;border-radius:12px}
+.shop-rows {gap:7px}
+.shop-rows .row {min-height:68px;padding:8px;gap:7px;background:#f8faff}
+.shop-rows .row:disabled {background:#f0f1f6}
+.shop-rows .shop-status {max-width:31%;font-size:13px;text-align:right;color:#354689}
+.shop-rows .row:disabled .shop-status {color:var(--rust)}
+.shop-qty {display:grid;grid-template-columns:48px 1fr 48px;align-items:center;text-align:center;font-weight:800}
+.shop-qty button {font-size:18px}
+.shop-total {font-size:18px;color:var(--blue)}
+.shop-summary {padding:13px;background:#edf2ff;border-radius:14px;gap:5px}
+.shop-summary[data-status="CANCELED"] {background:#e1f5eb;color:#125a45}
+@media(max-width:375px){.shop-rows .mark{display:none}.shop-notice{font-size:12px}}
+@media(max-height:780px){dialog:has(.shop-notice)>.stack{gap:8px}.shop-rows{gap:6px}}
