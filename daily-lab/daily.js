@@ -104,6 +104,7 @@ let account=null, generation=0, checked=-1, unconfirmed=null, blocked=false;
 const gardenRoute='/daily/garden';
 function changed(){generation++;}
 function forget(){
+    cancelAgendaTimer();
     changed();checked=-1;account=null;unconfirmed=null;state=null;agenda=null;
     opened.clear();current='';owner='';selected=null;draft='';preview='';plot=1;page='garden';
     chosenDay='';showDates=false;drag=null;lastFocus=null;
@@ -204,10 +205,10 @@ function absorb(next,entry=null){
     if(command&&['select','place','draw'].includes(command.action))draft='';
     if(command||!cells()[selected])selected=null;
 }
-async function sync(){
+async function sync(retryDay=true){
     if(unconfirmed)throw new Error('OFFLINE');
     await verifyAccount();
-    const fresh=await request();
+    const fresh=await request(), received=performance.now();
     if(!catalog.size){
         const rows=await request(null,'/daily/garden/catalog');
         if(!Array.isArray(rows)||!rows.length||rows.some(r=>!r?.member||!r.id||!r.material||!r.name||!Array.isArray(r.steps)||r.steps.length!==r.level+1))throw new Error('CATALOG');
@@ -219,9 +220,14 @@ async function sync(){
     await loadPictures();
     if(checked!==generation)await verifyAccount();
     absorb(fresh);
-    if(page==='day')await loadAgenda();
+    if(page==='day'&&!await loadAgenda(received)){
+        // Midnight can fall between the garden and sleep responses.
+        if(hidden||!retryDay)throw new Error('OFFLINE');
+        return sync(false);
+    }
 }
 function fail(status){
+    cancelAgendaTimer();
     blocked=true;checked=-1;drag=null;
     if(status==='AUTH'||status==='BLOCKED')forget();
     if(sheet.open)sheet.close();
@@ -269,8 +275,9 @@ async function reconcile(onExit=false){
     unconfirmed=null;
     return false;
 }
-async function run(action='',args={}){
+async function run(action='',args={},automatic=false){
     if(busy||hidden||(action&&(!state||blocked||unconfirmed)))return;
+    const restore=automatic?keepAgendaPosition():null;
     const focus=document.activeElement?.dataset?.action,value=document.activeElement?.dataset?.value;
     lock(true);
     if(sheet.open)sheet.close();
@@ -281,7 +288,11 @@ async function run(action='',args={}){
             if(unconfirmed){
                 action=unconfirmed.cmd.action;
                 committed=await reconcile();
-            }else if(!action)await sync();
+            }else if(!action){
+                const session=account;
+                await sync();
+                if(automatic&&!hidden)await verifyAccount(session);
+            }
             else{
                 const cmd=Object.freeze({action,...args,requestId:crypto.randomUUID(),revision:state.revision});
                 const mealId=action==='mealEnter'?state.meal.windows.find(w=>w.slot===cmd.slot)?.mealId:cmd.mealId;
@@ -319,7 +330,8 @@ async function run(action='',args={}){
             catch(reload){fail(reload.message);}
         }finally{
             lock(false);
-            if(!hidden&&focus&&!sheet.open)[...document.querySelectorAll('button[data-action]')].find(el=>el.dataset.action===focus&&el.dataset.value===value&&!el.disabled)?.focus({preventScroll:true});
+            if(restore)restore();
+            else if(!hidden&&focus&&!sheet.open)[...document.querySelectorAll('button[data-action]')].find(el=>el.dataset.action===focus&&el.dataset.value===value&&!el.disabled)?.focus({preventScroll:true});
         }
     })();
     return pending;
@@ -327,6 +339,7 @@ async function run(action='',args={}){
 // Release only this document's admissions. Resolve any delivered enter first.
 // A definite revision conflict starts a new leave intent. Ambiguous writes keep identical bytes.
 async function leaveOnHide(){
+    cancelAgendaTimer();
     hidden=true;
     if(flight)flight();
     try{
@@ -498,8 +511,10 @@ function gardenPanel() {
     <div class="lesson"><b>수확하는 법</b><span>같은 재료의 같은 단계끼리 합쳐 ${state.terminalStage}단계가 되면 수확하세요. 수령한 재료는 식사 준비에 쓸 수 있어요.</span></div>
     </section>${field()}</div>`;
 }
+// Stable ordering preserves DailyPhaseTable priority within each group.
+const ongoing=w=>!w.completed&&(opened.has(w.mealId)||(w.open&&w.started));
 function mealList(){
-    const wins=state.meal.windows.map(w=>{
+    const wins=[...state.meal.windows].sort((a,b)=>Number(ongoing(b))-Number(ongoing(a))).map(w=>{
         const own=opened.has(w.mealId);
         const status=w.completed?'함께 먹었어요':own?'열린 식탁':w.canEnter?(w.started?'재입장 가능':'입장 가능'):w.open?'입장 불가':w.opensAt>state.serverTime?'예정':'마감';
         const items=w.recipes.map(id=>{
@@ -550,16 +565,71 @@ function mealPanel(){
 }
 // The schedule is read from the authenticated server. Displaying the page never creates a stamp.
 const dayLabels={wake:'깨우기',...times,bedtime:'재우기'};
-const dayHours={wake:'05–09시',breakfast:'07–11시',lunch:'10–15시',dinner:'17–21시',bedtime:'21–24시'};
-let agenda=null, flight=null;
-async function loadAgenda(){
+const wakeHours=[5,9]; // DailyPhaseTable. Wake returns open/day but no timestamps.
+const dayHours={wake:wakeHours.map(h=>String(h).padStart(2,'0')).join('–')+'시',breakfast:'07–11시',lunch:'10–15시',dinner:'17–21시',bedtime:'21–24시'};
+let agenda=null, flight=null, agendaTimer=0;
+function cancelAgendaTimer(){
+    clearTimeout(agendaTimer);agendaTimer=0;
+}
+// C01-01: only the agenda can refresh itself. Server time selects the next edge;
+// elapsed browser time only delays the next authoritative read, never opens a slot.
+function scheduleAgenda(received){
+    cancelAgendaTimer();
+    const snapshot=agenda, session=account, {sleep}=snapshot;
+    const midnight=sleep.closesAt-24*3600000;
+    const edges=[...wakeHours.map(h=>midnight+h*3600000),sleep.opensAt,sleep.closesAt,
+        ...state.meal.windows.flatMap(w=>[w.opensAt,w.closesAt]),...sleep.pending.map(r=>r.expiresAt)];
+    const next=Math.min(...edges.filter(ms=>Number.isFinite(ms)&&ms>state.serverTime));
+    if(!Number.isFinite(next)||hidden||page!=='day')return;
+    function refresh(){
+        if(hidden||blocked||page!=='day'||session!==account||snapshot!==agenda||unconfirmed)return;
+        if(document.hidden){
+            document.addEventListener('visibilitychange',refresh,{once:true});
+            return;
+        }
+        if(busy||flight||drag||sheet.open){
+            agendaTimer=setTimeout(refresh,500);
+            return;
+        }
+        run('',{},true);
+    }
+    agendaTimer=setTimeout(refresh,Math.max(250,next-state.serverTime-(performance.now()-received)+30));
+}
+// A claim button's index can change when another device claims a reward.
+function keepAgendaPosition(){
+    const active=document.activeElement, {action,value}=active.dataset;
+    const inGrid=!!active.closest('.dates-grid'), session=account;
+    const entitlement=action==='pay'?JSON.stringify(claimList()[Number(value)]):null;
+    const details=[...app.querySelectorAll('details')].map(d=>({
+        periods:!!d.closest('.periods'),open:d.open,scroll:d.scrollTop,focused:d.querySelector('summary')===active
+    }));
+    const left=window.scrollX,top=window.scrollY;
+    return ()=>{
+        if(hidden||blocked||sheet.open||page!=='day'||session!==account)return;
+        for(const d of app.querySelectorAll('details')){
+            const old=details.find(x=>x.periods===!!d.closest('.periods'));
+            if(old){d.open=old.open;d.scrollTop=old.scroll;}
+            if(old?.focused)d.querySelector('summary')?.focus({preventScroll:true});
+        }
+        if(action){
+            const wanted=action==='pay'?String(claimList().findIndex(c=>JSON.stringify(c)===entitlement)):value;
+            [...document.querySelectorAll('button[data-action]')].find(el=>!el.disabled&&
+                el.dataset.action===action&&el.dataset.value===wanted&&!!el.closest('.dates-grid')===inGrid)?.focus({preventScroll:true});
+        }
+        window.scrollTo({left,top,behavior:'instant'});
+    };
+}
+async function loadAgenda(received){
     // Wake and sleep reads can settle an elapsed round. Read rewards after both.
     const [wake,sleep]=await Promise.all([request(null,'/daily/wake'),request(null,'/daily/sleep')]);
     const rewards=await request(null,'/daily/rewards');
     const day=state.meal.windows[0].day;
-    if(sleep.day!==day||!Array.isArray(wake.results)||!Array.isArray(sleep.pending)||
+    if(sleep.day!==day)return false;
+    if(!Array.isArray(wake.results)||!Array.isArray(sleep.pending)||
         !Array.isArray(rewards.stamps)||!Array.isArray(rewards.boxes)||!Array.isArray(rewards.fullDays))throw new Error('OFFLINE');
     agenda={wake,sleep,rewards,day};
+    scheduleAgenda(received);
+    return true;
 }
 function claimList(){
     const {rewards:r}=agenda;
@@ -639,8 +709,10 @@ function dayPanel(){
             if(sleep.canEnter&&!sleep.started)action=button('sleepEnter','시작','','primary');
         }
         const pay=stamp?claimButton(stamp.claimedAt==null?stamp.amount+'D 받기':'받음',{action:'stamp',day,slot:k},stamp.claimedAt==null):'';
-        return `<div class="phase" data-slot="${k}"><div><strong>${dayLabels[k]}</strong><small>${dayHours[k]} · ${status}</small></div>${action}${pay}</div>`;
-    }).join('');
+        const active=w?ongoing(w):k==='wake'?wake.day===day&&!wake.complete&&(!!wake.pending||wake.open&&wake.entered):
+            sleep.started&&!sleep.completed;
+        return {active,html:`<div class="phase" data-slot="${k}"><div><strong>${dayLabels[k]}</strong><small>${dayHours[k]} · ${status}</small></div>${action}${pay}</div>`};
+    }).sort((a,b)=>Number(b.active)-Number(a.active)).map(row=>row.html).join('');
     const others=r.stamps.filter(x=>x.day!==day&&x.claimedAt==null).map(x=>
         `<div class="row line"><span>${esc(x.day)} · ${esc(dayLabels[x.slot])}</span>${claimButton(x.amount+'D 받기',{action:'stamp',day:x.day,slot:x.slot},true)}</div>`).join('')+
         r.fullDays.filter(x=>x.day!==day&&x.claimedAt==null).map(x=>
@@ -755,6 +827,7 @@ async function doDay(route,commands){
     return pending;
 }
 function render(){
+    if(page!=='day')cancelAgendaTimer();
     if(!state)return;
     $('#count').textContent=total(state.stock)+total(state.meal.carry);
     $('[data-action=stock]').disabled=false;
