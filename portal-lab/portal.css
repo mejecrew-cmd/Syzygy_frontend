@@ -131,7 +131,7 @@ body[aria-busy=true] {cursor:progress}
   dialog[open],.gate {animation:arrive .16s ease-out}
   @keyframes arrive {from {opacity:.3;transform:translateY(5px)}}
 }
-.sticker-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;max-height:54dvh;overflow:auto;overscroll-behavior:contain}
+.sticker-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;max-height:46dvh;overflow:auto;overscroll-behavior:contain}
 .sticker-grid>* {min-width:0;min-height:116px;border-radius:15px;align-content:center;text-align:center}
 .sticker-grid button {display:flex;flex-direction:column;padding:8px 3px}
 .sticker-grid small {color:var(--ink);font-size:11px}
@@ -142,3 +142,19 @@ body[aria-busy=true] {cursor:progress}
 .sticker-grid .peeled .medal {background:var(--mint)}
 .sticker-grid .missing {display:grid;place-items:center;background:#e8edf5;color:#68768c;font-size:24px;font-weight:850}
 .stamp-frame {border:6px dotted #fff8e8}
+.photo-stack {display:grid;gap:8px;align-content:start;grid-template-columns:minmax(0,1fr)}
+.photo-stack .line {font-size:14px}
+.photo-stack .tabs {min-height:44px}
+.photo-wait {padding:20px 10px;text-align:center;border-radius:18px;background:var(--paper);gap:5px}
+.photo-wait svg {width:46px;height:46px;margin:auto;stroke-width:1.6;color:#655d99}
+.pair-list {max-height:32dvh;overflow:auto;overscroll-behavior:contain}
+.pair-list .row+.row {border-top:1px solid var(--border)}
+.photo-tabs button {display:flex;flex-direction:column;gap:3px;font-size:13px}
+.photo-grid {display:grid;gap:4px;background:#49517d;border-radius:14px;padding:5px}
+.photo-grid.cols-4 {grid-template-columns:repeat(4,minmax(0,1fr))}
+.photo-grid.cols-3 {grid-template-columns:repeat(3,minmax(0,1fr))}
+.photo-grid span {display:flex;align-items:center;justify-content:center;gap:5px;min-height:clamp(30px,calc((90dvh - 426px)/6),50px);border-radius:8px;font-size:13px}
+.photo-grid .blank {background:#e0e4f5;color:#545e7a}
+.photo-grid .held {background:var(--mint);color:#14382e}
+.photo-grid .held svg {width:17px;height:17px;fill:#fff8c2;stroke:#4d6448}
+.photo-grid.cols-3 span {min-height:clamp(40px,calc((90dvh - 426px)/4),68px)}

@@ -6,6 +6,11 @@ const api='/daily/portal', app=document.getElementById('app'), scene=document.ge
 const sheet=document.getElementById('sheet'), notice=document.getElementById('notice');
 const categories={all:'전체',stamp:'스탬프',card:'카드',diamond:'다이아',piece:'포토피스',keyring:'키링'};
 const errors={
+  PORTAL_PHOTO_INVALID:'사진 기록을 확인해 주세요.',
+  PORTAL_PHOTO_INCOMPLETE:'이 사진의 조각을 더 모아 주세요.',
+  PORTAL_PHOTO_UNAVAILABLE:'지금은 검수 보상을 받을 수 없어요.',
+  PORTAL_PHOTO_RELOAD:'다른 곳에서 바뀐 기록을 불러왔어요. 이 사진을 다시 확인해 주세요.',
+  PORTAL_PHOTO_ID_REUSED:'다른 사진에서 사용한 요청이에요.',
   PORTAL_COLLECTION_INVALID:'스티커 정보를 다시 확인해 주세요.',
   PORTAL_COLLECTION_NOT_OWNED:'아직 모으지 않은 스티커예요.',
   PORTAL_COLLECTION_RELOAD:'다른 곳의 변경 사항을 불러왔어요. 원하는 스티커를 다시 눌러 주세요.',
@@ -121,7 +126,7 @@ function checkState(s) {
 function forget() {
   account=null;checked=-1;pending=null;state=null;catalog=null;memberId='';page='home';
   multiple=1;levelScroll=0;listY=0;category='all';cardId='';afterCard='';selected=-1;
-  book=null;bookKeys=[];shelf=null;claimedInDocument.clear();
+  book=null;bookKeys=[];shelf=null;claimedInDocument.clear();resetPhotos();
 }
 // The pending byte string belongs to this document and account only. Never put it in storage.
 async function request(url,body) {
@@ -156,6 +161,7 @@ async function verify() {
 async function sync(action='',args={}) {
   if(!local||busy)return;
   if(pending?.action==='sticker')return syncCollection();
+  if(pending?.action==='photo')return syncPhotos();
   busy=true; app.setAttribute('aria-busy','true');app.inert=sheet.inert=true;document.body.setAttribute('aria-busy','true');
   delayed=setTimeout(()=>toast('여행 기록을 확인하고 있어요…'),800);
   const replay=!!pending, before=state, formerPage=page, previousMember=memberId;
@@ -424,6 +430,7 @@ function showBook(message='') {
   popup('collection','스티커북',
     `<div class="line"><strong class="grow">보유 ${book.owned} · 미수령 ${book.pending}</strong>${icon('diamond')}<b>무료 ${book.diamonds}개</b></div>
      <div class="controls">${tabs}</div>
+     ${button('photos',icon('piece')+' 포토피스북 열기','wide')}
      <div class="line"><b>${held.length}/${known.length}</b><small class="grow" role="status">${esc(message||'분홍 스티커를 한 장씩 눌러 보상을 받으세요.')}</small></div>
      <div class="sticker-grid">${tiles}</div>`);
   sheet.querySelector('.sticker-grid').scrollTop=bookY;
@@ -440,22 +447,27 @@ function tapSticker(key) {
     body(item.type==='stamp'?'여행에서 물건을 처음 발견한 기록이에요.':'10단계 물건을 처음 완성한 기록이에요.')+
     button('close','스티커북으로'));
 }
-async function syncCollection(item) {
-  if(!local||busy||!board()||pending&&pending.action!=='sticker')return;
+const syncCollection=item=>syncBook('sticker',item);
+const syncPhotos=item=>syncBook('photo',item);
+async function syncBook(kind,item) {
+  const photo=kind==='photo',endpoint=photo?api+'/photos':collectionApi;
+  const validate=photo?checkPhotos:checkCollection;
+  if(!local||busy||!board()||pending&&pending.action!==kind)return;
   const replay=!!pending, previous=state.active, started=performance.now(), at=generation;
   let status='',failure='',receipt,command,latest,refreshed;
   busy=true;app.inert=sheet.inert=true;app.setAttribute('aria-busy','true');document.body.setAttribute('aria-busy','true');
   try {
     if(!item||replay||checked!==generation)await verify();
-    shelf=published();
+    if(!photo)shelf=published();
     if(item&&!pending) {
-      const body={revision:book.revision,requestId:crypto.randomUUID(),type:item.type,sourceId:item.sourceId};
-      pending=Object.freeze({action:'sticker',body:JSON.stringify(body)});
+      const body=photo?{revision:album.revision,requestId:crypto.randomUUID(),photoId:item.id}:
+        {revision:book.revision,requestId:crypto.randomUUID(),type:item.type,sourceId:item.sourceId};
+      pending=Object.freeze({action:kind,body:JSON.stringify(body)});
     }
     if(pending) {
       command=JSON.parse(pending.body);
       try {
-        refreshed=checkCollection(await request(collectionApi,pending.body),command);
+        refreshed=validate(await request(endpoint,pending.body),command);
         receipt=refreshed.receipt;
       } catch(e) {
         if(!e.rejected)throw e;
@@ -464,20 +476,22 @@ async function syncCollection(item) {
       }
     }
     // Always reread the board after a write, including a duplicate or a 409.
-    if(!refreshed)refreshed=checkCollection(await request(collectionApi));
+    if(!refreshed)refreshed=validate(await request(endpoint));
     latest=checkState(await request(api));
     if(refreshed.revision!==latest.revision||latest.diamonds!==refreshed.diamonds) {
-      refreshed=checkCollection(await request(collectionApi));
+      refreshed=validate(await request(endpoint));
       if(refreshed.revision!==latest.revision||latest.diamonds!==refreshed.diamonds)throw Error('OFFLINE');
     }
     if(replay||at!==generation||performance.now()-started>1200)await verify();
     if(latest.revision<state.revision)throw Error('OFFLINE');
     if(receipt) {
       const same=receipt.requestId===command.requestId&&!claimedInDocument.has(receipt.requestId);
-      status=same?'무료 다이아 '+receipt.amount+'개를 받았어요.':'이미 받은 스티커예요. 수령 기록을 확인했어요.';
+      status=photo?(same?'검수용 무료 다이아 '+receipt.amount+'개를 받았어요.':'이미 받은 검수 보상이에요.'):
+        same?'무료 다이아 '+receipt.amount+'개를 받았어요.':'이미 받은 스티커예요. 수령 기록을 확인했어요.';
       claimedInDocument.add(receipt.requestId);
     }
-    pending=null;book=refreshed;state=latest;
+    pending=null;state=latest;
+    if(photo)album=refreshed;else book=refreshed;
   } catch(e) {
     failure=e.message;
     if(failure==='AUTH')forget();
@@ -490,16 +504,18 @@ async function syncCollection(item) {
     return;
   }
   if(failure) {
-    popup('sticker-retry','수령 기록 확인',
-      body(pending?'응답을 확인하지 못했어요. 같은 요청으로 다시 확인해 주세요.':'스티커북을 불러오지 못했어요. 판에는 영향을 주지 않아요.')+
-      button('sticker-retry',pending?'같은 요청으로 다시 확인':'다시 읽기','primary'),!!pending);
+    const retry=photo?'photo-retry':'sticker-retry';
+    popup(retry,'수령 기록 확인',
+      body(pending?'응답을 확인하지 못했어요. 같은 요청으로 다시 확인해 주세요.':photo?'포토피스북을 불러오지 못했어요. 같은 사진을 다시 확인해 주세요.':'스티커북을 불러오지 못했어요. 판에는 영향을 주지 않아요.')+
+      button(retry,pending?'같은 요청으로 다시 확인':'다시 읽기','primary'),!!pending);
     return;
   }
   if(previous!==state.active) {
     if(board())memberId=board().member;
-    book=null;bookKeys=[];show(board()?'play':'list');toast('다른 곳에서 변경한 여행 기록을 불러왔어요.');return;
+    book=null;bookKeys=[];resetPhotos();show(board()?'play':'list');toast('다른 곳에서 변경한 여행 기록을 불러왔어요.');return;
   }
   render();
+  if(photo){showPhotos(status);return;}
   if(!bookKeys.length) {
     const pendingIds=[],claimedIds=[],absentIds=[];
     for(const key of shelf.keys()) {
@@ -510,6 +526,122 @@ async function syncCollection(item) {
     bookKeys=[...pendingIds,...claimedIds,...absentIds];
   }
   showBook(status);
+}
+
+// F03. No image, preview address, download or sharing surface in this build.
+// The public tally and the simulated placement records are deliberately distinct.
+let album=null,photoFrom='rewards',photoMember='',photoOrder=1,photoBoard='';
+function resetPhotos() {
+  album=null;photoFrom='rewards';photoMember='';photoOrder=1;photoBoard='';
+}
+function checkPhotos(data,command) {
+  const invalid=()=>{throw Error('VERSION');};
+  if(!data||data.version!==catalog.version||!num(data.revision)||!num(data.diamonds)||
+    !num(data.ownedPieces)||!num(data.totalPieces)||!Array.isArray(data.pieces)||
+    !Array.isArray(data.photos)||!['pending','trial'].includes(data.mode)||
+    data.published!==0||data.completed!==0)invalid();
+  const known=new Map(),owned=new Set();
+  for(const m of catalog.members)for(const r of m.routes)for(const id of r.pieces) {
+    if(typeof id!=='string'||!id||known.has(id))invalid();
+    known.set(id,{member:m.id,route:r.id});
+  }
+  if(data.totalPieces!==known.size)invalid();
+  for(const pair of data.pieces) {
+    if(!pair||!Array.isArray(pair.ids)||pair.ids.length!==2)invalid();
+    for(const id of pair.ids) {
+      const origin=known.get(id);
+      if(!origin||origin.member!==pair.member||origin.route!==pair.route||owned.has(id))invalid();
+      owned.add(id);
+    }
+  }
+  if(data.ownedPieces!==owned.size)invalid();
+  if(data.mode==='pending') {
+    if(data.layout!==null||data.photos.length||command||data.receipt!==null)invalid();
+    return data;
+  }
+  if(!['A','B'].includes(data.layout))invalid();
+  const columns=data.layout==='A'?4:3,rows=data.layout==='A'?6:4,total=columns*rows;
+  const seen=new Set(),ordinals=new Set(),ids=new Set();
+  for(const photo of data.photos) {
+    const m=member(photo.member),key=photo.member+'-'+photo.order;
+    if(!m||typeof photo.id!=='string'||!photo.id||ids.has(photo.id)||ordinals.has(key)||
+      !num(photo.order)||photo.order<1||photo.order>m.routes.length*2/total||
+      photo.columns!==columns||photo.rows!==rows||photo.total!==total||
+      !Array.isArray(photo.slots)||photo.slots.length!==total||
+      photo.canView!==false||photo.canDownload!==false||photo.amount!==5||
+      !num(photo.count)||photo.complete!==(photo.count===total)||
+      photo.claimable!==(photo.complete&&photo.claimedAt===null)||
+      (photo.claimedAt!==null&&(!photo.complete||!num(photo.claimedAt))))invalid();
+    ids.add(photo.id);ordinals.add(key);
+    let count=0;
+    for(const id of photo.slots) {
+      if(id===null)continue;
+      if(!owned.has(id)||seen.has(id)||known.get(id)?.member!==m.id)invalid();
+      count++;seen.add(id);
+    }
+    if(count!==photo.count)invalid();
+  }
+  if(seen.size!==owned.size||data.photos.length*total!==known.size)invalid();
+  if(command) {
+    const r=data.receipt;
+    if(!r||r.amount!==5||r.photoId!==command.photoId||!num(r.claimedAt)||
+       typeof r.requestId!=='string'||!r.requestId||
+       data.photos.find(p=>p.id===r.photoId)?.claimedAt!==r.claimedAt)invalid();
+  } else if(data.receipt!==null)invalid();
+  return data;
+}
+function openPhotos() {
+  if(!['collection','rewards'].includes(modal))return;
+  if(photoBoard!==state.active) {
+    resetPhotos();photoBoard=state.active;photoMember=board().member;
+  }
+  photoFrom=modal;
+  if(photoFrom==='collection')bookY=sheet.querySelector('.sticker-grid').scrollTop;
+  else scrollAt=sheet.querySelector('.scroll').scrollTop;
+  syncPhotos();
+}
+function leavePhotos() {
+  album=null;
+  if(photoFrom==='collection') {
+    if(book?.revision!==state.revision||book.diamonds!==state.diamonds)syncCollection();
+    else showBook();
+  } else rewards();
+}
+function waitingPieces(m) {
+  const pairs=album.pieces.filter(x=>x.member===m.id);
+  const badges=m.routes.filter(r=>pairs.some(pair=>pair.route===r.id)).map(r=>
+    `<div class="row">${medal('piece')}<span><strong>${r.order}. ${esc(r.title)}</strong><small>조각 2개 보관 중</small></span></div>`).join('');
+  return `<div class="photo-wait stack">${icon('piece')}<b>사진 승인 대기 중</b>
+    <small>사진이 공개되기 전에도 모은 조각은 보관돼요.</small></div>
+    <div class="line"><strong>${esc(m.name)} · 모은 조각 ${pairs.length*2}개</strong></div>
+    <div class="pair-list">${badges||body('여행에서 11단계 조각과 좌상단 조각을 합쳐 보세요.')}</div>`;
+}
+function trialPieces(m,status) {
+  const photos=album.photos.filter(p=>p.member===m.id).sort((a,b)=>a.order-b.order);
+  const current=photos.find(p=>p.order===photoOrder)||photos[0];
+  photoOrder=current.order;
+  const tabs=photos.map(p=>button('photo-board',`${p.order}번 <small>${p.count}/${p.total}</small>`,'',p.order,false,
+      `aria-pressed="${p===current}"`)).join('');
+  const cells=current.slots.map((id,i)=>`<span role="img" data-photo-slot="${i+1}" class="${id===null?'blank':'held'}"
+    aria-label="${i+1}번 ${id===null?'빈칸':'수집'}"><b>${i+1}</b>${id===null?'':icon('star')}</span>`).join('');
+  const reward=current.claimable?button('photo-claim',icon('diamond')+' 검수 보상 '+current.amount+'개 받기','primary',current.id):
+    current.complete?'<b class="tag center">검수 보상 수령 완료</b>':'';
+  return `<div class="line"><span class="tag">${album.layout}안 · 배치 검수</span><small>사진 승인 대기 중</small></div>
+    <div class="controls photo-tabs">${tabs}</div>
+    <div class="line"><strong class="grow">${current.complete?'배치 완료':'조각'} ${current.count}/${current.total}</strong>
+      <small>검수용 무료 다이아 ${album.diamonds}개</small></div>
+    <div class="photo-grid cols-${current.columns}" aria-label="${current.columns}열 ${current.rows}행 배치">${cells}</div>
+    ${reward}${status?`<small role="status">${esc(status)}</small>`:''}`;
+}
+function showPhotos(status='') {
+  const m=member(photoMember)||activeMember();photoMember=m.id;
+  const tabs=catalog.members.map(x=>button('photo-member',esc(x.name),'',x.id,false,`aria-pressed="${x===m}"`)).join('');
+  popup('photos','포토피스북',`<div class="photo-stack">
+    <div class="line"><strong class="grow">공개 사진 ${album.completed}/${album.published}</strong>
+      <small>전체 조각 ${album.ownedPieces}/${album.totalPieces}</small>
+      ${iconButton('photo-retry','refresh','선택한 사진 다시 읽기','plain')}</div>
+    <div class="tabs">${tabs}</div>
+    ${album.mode==='trial'?trialPieces(m,status):waitingPieces(m)}</div>`);
 }
 
 function energy() {
@@ -577,7 +709,7 @@ function rewards() {
   const rows=list.map(x=>button('reward',medal(x.kind)+`<span><small>${categories[x.kind]}</small>
     <b>${esc(x.name)}</b></span>×${x.qty}`,'row',x.id)).join('');
   popup('rewards','획득 보상',cap(esc(activeMember().name)+' · '+esc(route().title))+
-    button('collection',icon('stamp')+' 스티커북 · 보상 받기','secondary')+
+    controls(button('collection',icon('stamp')+' 스티커북','secondary'),button('photos',icon('piece')+' 포토피스북'))+
     `<div class="controls">${tabs}</div><div class="scroll">${rows||body('아직 획득한 보상이 없어요.')}</div>`);
   sheet.querySelector('.scroll').scrollTop=scrollAt;
 }
@@ -616,7 +748,8 @@ function celebrate() {
   return true;
 }
 function dismiss() {
-  if(busy||modal==='card'||pending?.action==='sticker')return;
+  if(busy||modal==='card'||pending?.action==='sticker'||pending?.action==='photo')return;
+  if(modal==='photos'||modal==='photo-retry'){leavePhotos();return;}
   if(modal==='sticker-detail'){showBook();return;}
   if(['collection','sticker-retry'].includes(modal)){book=null;bookKeys=[];rewards();return;}
   if(modal==='detail'){rewards();return;}
@@ -684,6 +817,19 @@ function act(action,v) {
       else if(!free())toast(errors.PORTAL_FULL);
       else boardCommand('supply',{multiplier:multiple});
       break;
+    case 'photos':openPhotos();break;
+    case 'photo-retry':syncPhotos();break;
+    case 'photo-member':
+      if(member(v)){photoMember=v;photoOrder=1;showPhotos();}break;
+    case 'photo-board':
+      if(album.photos.some(x=>x.member===photoMember&&x.order===Number(v))) {
+        photoOrder=Number(v);showPhotos();
+      }break;
+    case 'photo-claim': {
+      const item=album?.photos.find(x=>x.id===v&&x.member===photoMember&&x.order===photoOrder);
+      if(modal==='photos'&&album?.mode==='trial'&&item?.complete&&item.claimable&&item.claimedAt===null)syncPhotos(item);
+      break;
+    }
     case 'collection':
       scrollAt=sheet.querySelector('.scroll').scrollTop;
       bookFilter='all';bookY=0;bookKeys=[];book=null;syncCollection();break;
