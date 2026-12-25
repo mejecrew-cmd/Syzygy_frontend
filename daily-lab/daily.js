@@ -6,7 +6,8 @@ const members = {DOLBO:'히티', SEYO:'세요', KONO:'쿠쿠', KIKY:'키키', AI
 const times = {breakfast:'아침', lunch:'점심', dinner:'저녁'};
 const local = ['localhost','127.0.0.1','[::1]'].includes(location.hostname) && /^https?:$/.test(location.protocol);
 const opened = new Map(); // Current document only. Never restore an admission across page navigation.
-let state=null, page='garden', plot=1, current='', owner='', selected=null, draft='', preview='',
+const diaryMode=local&&location.origin==='http://127.0.0.1:47109'&&location.search==='?diary=review';
+let state=null, page=diaryMode?'day':'garden', plot=1, current='', owner='', selected=null, draft='', preview='',
     busy=false, hidden=false, closing=null, pending=null, timer=0, lastFocus=null;
 const esc = text => String(text ?? '').replace(/[&<>"']/g, s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 const icon = key => `<svg aria-hidden="true" class="icon"><use href="#${key}"/></svg>`;
@@ -858,6 +859,7 @@ function render(){
         button('tab',icon('sun')+'일과','day','',true,`aria-pressed="${page==='day'}"`);
     app.innerHTML=`<div class="bar"><nav aria-label="플레이 모드">${nav}</nav><small>누적 수령 ${state.harvested}개</small></div>`+
       (reviewMode?`<p class="review">${pictures?'원장 그림 검수 중 · 출시 미승인':'원장 그림 연결 실패 · 기본 도형 표시'}</p>`:'')+
+      (diaryMode&&page==='day'?'<section class="panel"><a href="/diary-lab/">별빛 다이어리 · 잠자리 이야기 읽기</a></section>':'')+
       (page==='day'?dayPanel():garden()?gardenPanel():board()?mealPanel():mealList());
     app.dataset.revision=state.revision;app.dataset.screen=page==='day'?'day':garden()?'C095':board()?'C021':'C025';
 }
