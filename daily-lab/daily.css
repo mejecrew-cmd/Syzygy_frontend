@@ -186,3 +186,11 @@ dialog::backdrop{background:#23334b77}
 .day summary{cursor:pointer;padding:.7rem 0;font-weight:bold}
 .day details[open]{max-height:280px;overflow:auto}
 @media(max-width:355px){.dates-grid,.badges{gap:2px}.dates .row button{font-size:.82rem;padding-inline:.48rem}.badges>span{font-size:.72rem}}
+
+.review{font-size:.81rem;font-weight:bold;color:#604414;margin:-4px 0 12px}
+.foodTile{pointer-events:none;object-fit:contain;background:#fffefa;width:42px;height:42px;border-radius:10px;flex:none}
+.cell .foodTile{width:64%;height:64%;max-height:50px;border-radius:7px}
+.plates .foodTile{width:38px;height:38px}.feature .foodTile{width:76px;height:76px}
+.missingFood{font-size:.68rem;max-width:72px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.cell .missingFood{max-width:95%}
+@media(max-width:365px){.feature .foodTile{width:58px;height:58px}.pick .foodTile{width:35px;height:35px}}

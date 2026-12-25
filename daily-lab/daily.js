@@ -10,6 +10,44 @@ let state=null, page='garden', plot=1, current='', owner='', selected=null, draf
     busy=false, hidden=false, closing=null, pending=null, timer=0, lastFocus=null;
 const esc = text => String(text ?? '').replace(/[&<>"']/g, s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 const icon = key => `<svg aria-hidden="true" class="icon"><use href="#${key}"/></svg>`;
+// Review assets live in a separate, opt-in localhost copy outside the repository.
+const reviewMode=local && new URLSearchParams(location.search).get('art')==='review';
+let pictures=null;
+const unavailable=new Set();
+const stageName=id=>pictures?.get(id)?.name;
+function tile(id,fallback){
+    const entry=pictures?.get(id);
+    if(!entry||unavailable.has(id))return fallback;
+    return `<img class="foodTile" alt="${esc(entry.name)}" src="./review-tiles/${entry.file}" draggable="false" data-stage="${id}">`;
+}
+document.addEventListener('error',e=>{
+    const img=e.target;
+    if(!img?.matches?.('img.foodTile'))return;
+    unavailable.add(img.dataset.stage);
+    const text=document.createElement('span');
+    text.className='missingFood';
+    text.textContent=img.alt;
+    img.replaceWith(text);
+    toast('그림을 불러오지 못해 재료명으로 표시했어요.');
+},true);
+async function loadPictures(){
+    if(!reviewMode||pictures)return;
+    try{
+        const data=await request(null,'./review-tiles/index.json');
+        const valid=new Map();
+        for(const [id,{r}] of steps){
+            const x=data[id];
+            if(!/^R\d{3}_L[0-5]$/.test(id)||!x||x.recipe!==r.id||x.material!==r.material||
+                typeof x.name!=='string'||!x.name.trim()||![id+'.png',id+'.jpg'].includes(x.file))throw new Error('ART');
+            valid.set(id,x);
+        }
+        if(!valid.size||valid.size!==Object.keys(data).length)throw new Error('ART');
+        pictures=valid;
+    }catch(e){
+        if(e.message==='AUTH')throw e;
+        toast('원화 대조에 실패해 기본 도형으로 표시해요.');
+    }
+}
 const who = m => members[m] || m;
 const total = store => Object.values(store ?? {}).reduce((n,v)=>n+v,0);
 const food = id => catalog.get(id)?.name ?? id;
@@ -117,6 +155,7 @@ async function sync() {
             r.steps.forEach((id,level)=>steps.set(id,{r,level}));
         }
     }
+    await loadPictures();
     absorb(fresh);
     if(page==='day')await loadAgenda();
 }
@@ -209,7 +248,7 @@ function piece(v) {
     }
     const item=steps.get(v);
     if(!item)return {m:'?',id:v,n:0,end:0,name:v,mark:'seed'};
-    return {m:item.r.member,id:item.r.id,n:item.level,end:item.r.level,name:item.r.name,mark:item.level===item.r.level?'dish':item.level?'sprout':'seed'};
+    return {m:item.r.member,id:item.r.id,n:item.level,end:item.r.level,name:stageName(v)??item.r.name,mark:item.level===item.r.level?'dish':item.level?'sprout':'seed'};
 }
 function pair(from,to){
     const a=piece(cells()[from]),b=piece(cells()[to]);
@@ -261,7 +300,7 @@ function field() {
         const units=part?.qty!=null?` · 재료 ${part.qty}개`:'';
         const title=part?`${i+1}번 칸 ${who(part.m)} ${part.name} ${part.n}단계${units}${part.n===part.end?' 완성':''}`:`${i+1}번 빈칸`;
         const cls=['cell',part?'filled '+part.m:'',chosen?'chosen':'',same?'match':'',part&&part.n===part.end?'ready':''].join(' ');
-        return button('cell',part?`${icon(part.mark)}${part.qty!=null?`<span class="qty">×${part.qty}</span>`:''}<span>${esc(who(part.m))} ${part.n}</span>`:'<span class="empty">·</span>',i,cls,true,
+        return button('cell',part?`${garden()?icon(part.mark):tile(v,icon(part.mark))}${part.qty!=null?`<span class="qty">×${part.qty}</span>`:''}<span>${esc(who(part.m))} ${part.n}</span>`:'<span class="empty">·</span>',i,cls,true,
             `aria-label="${esc(title)}" title="${esc(title)}" aria-pressed="${chosen}" data-filled="${!!part}" data-level="${part?.n??''}" data-qty="${part?.qty??''}"`);
     }).join('');
     const info=piece(data[selected]);
@@ -299,7 +338,7 @@ function gardenPanel() {
     <div class="row"><h2>멤버의 밭</h2><small>${unlocked.length}곳 열림 · ${state.plots.length-unlocked.length}곳 잠김</small></div>
     <div class="choices">${plots}</div>
     <div class="feature ${esc(p.member)}">
-      ${icon('sprout')}<div><small>${p.plot}번 밭 · ${esc(who(p.member))}${p.helper?'와 함께':''}</small><h3>${esc(food(p.recipe))} 재료</h3>
+      ${tile(catalog.get(p.recipe)?.steps[0],icon('sprout'))}<div><small>${p.plot}번 밭 · ${esc(who(p.member))}${p.helper?'와 함께':''}</small><h3>${esc(stageName(catalog.get(p.recipe)?.steps[0])??food(p.recipe)+' 재료')}</h3>
       <p>${esc(text)}</p></div>
     </div>
     ${pendingClaim}
@@ -320,7 +359,7 @@ function mealList(){
         const status=w.completed?'함께 먹었어요':own?'열린 식탁':w.canEnter?(w.started?'재입장 가능':'입장 가능'):w.open?'입장 불가':w.opensAt>state.serverTime?'예정':'마감';
         const items=w.recipes.map(id=>{
             const r=catalog.get(id);
-            return `<li>${member(r.member)}<span>${esc(who(r.member))}</span><strong>${esc(r.name)}</strong></li>`;
+            return `<li>${tile(r.steps.at(-1),member(r.member))}<span>${esc(who(r.member))}</span><strong>${esc(r.name)}</strong></li>`;
         }).join('');
         return `<section class="panel window${w.canEnter||own?' open':''}">
         <div class="row"><h2>${times[w.slot]}</h2><span class="tag">${status}</span></div>
@@ -340,7 +379,7 @@ function orderButtons(b) {
     return b.orders.map(o=>{
         const r=catalog.get(o.recipeId),qty=state.stock[r.material]??0;
         return `<div class="order${owner===o.member?' active':''}">
-        ${button('order',member(o.member)+`<span><b>${esc(who(o.member))} · ${esc(r.name)}</b><small>${o.plated?'상차림 완료':`목표 ${r.level}단계 · 재고 ${qty}`}</small></span>`,o.member,'pick',true,`aria-pressed="${owner===o.member}" data-member="${esc(o.member)}" data-level="${r.level}" data-plated="${o.plated}" data-recipe="${esc(r.id)}"`)}
+        ${button('order',tile(r.steps.at(-1),member(o.member))+`<span><b>${esc(who(o.member))} · ${esc(r.name)}</b><small>${o.plated?'상차림 완료':`목표 ${r.level}단계 · 재고 ${qty}`}</small></span>`,o.member,'pick',true,`aria-pressed="${owner===o.member}" data-member="${esc(o.member)}" data-level="${r.level}" data-plated="${o.plated}" data-recipe="${esc(r.id)}"`)}
         ${button('mealSupply',o.plated?'완료':'공급',o.member,'supply',!o.plated&&qty>0&&b.cells.includes(null),`aria-label="${esc(who(o.member))} 재료 공급"`)}
         </div>`;
     }).join('');
@@ -578,6 +617,7 @@ function render(){
     const nav=button('tab',icon('sprout')+'텃밭','garden','',true,`aria-pressed="${garden()}"`)+button('tab',icon('dish')+'식사 준비','meal','',true,`aria-pressed="${page==='meal'}"`)+
         button('tab',icon('sun')+'일과','day','',true,`aria-pressed="${page==='day'}"`);
     app.innerHTML=`<div class="bar"><nav aria-label="플레이 모드">${nav}</nav><small>누적 수령 ${state.harvested}개</small></div>`+
+      (reviewMode?`<p class="review">${pictures?'원장 그림 검수 중 · 출시 미승인':'원장 그림 연결 실패 · 기본 도형 표시'}</p>`:'')+
       (page==='day'?dayPanel():garden()?gardenPanel():board()?mealPanel():mealList());
     app.dataset.revision=state.revision;app.dataset.screen=page==='day'?'day':garden()?'C095':board()?'C021':'C025';
 }
@@ -600,7 +640,7 @@ function completion(id){
 function recipeInfo(){
     const r=catalog.get(order().recipeId);
     popup(`${who(owner)}의 주문`, `<h3>${esc(r.name)}</h3><p>같은 요리의 같은 단계 2개를 합쳐 다음 단계로 만드세요. 마지막 단계가 되면 접시에 올릴 수 있어요.</p>
-    ${r.steps.map((id,i)=>`<div class="row line">${i===r.level?'완성':i?'중간':'첫 재료'} · ${i}단계 <b>작업대 ${cells().filter(x=>x===id).length}개</b></div>`).join('')}`);
+    ${r.steps.map((id,i)=>`<div class="row line">${tile(id,'')}<span>${esc(stageName(id)??(i===r.level?'완성':i?'중간':'첫 재료'))} · ${i}단계</span> <b>작업대 ${cells().filter(x=>x===id).length}개</b></div>`).join('')}`);
 }
 function switchMeal(id){
     if(!opened.has(id))return;
