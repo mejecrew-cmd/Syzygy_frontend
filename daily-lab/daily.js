@@ -121,7 +121,7 @@ async function sync() {
     if(page==='day')await loadAgenda();
 }
 function fail(status) {
-    state=null; agenda=null; opened.clear(); current='';selected=null;
+    state=null; agenda=null; chosenDay=''; showDates=false; opened.clear(); current='';selected=null;
     if(sheet.open)sheet.close();
     app.removeAttribute('data-revision');
     $('#count').textContent='';$('#revision').textContent='';
@@ -382,12 +382,57 @@ function claimList(){
     return [
         ...r.stamps.filter(x=>x.claimedAt==null).map(x=>({action:'stamp',day:x.day,slot:x.slot})),
         ...r.fullDays.filter(x=>x.claimedAt==null).map(x=>({action:'five',day:x.day})),
+        ...(r.periods??[]).filter(x=>x.ready).map(x=>({action:'period',periodDays:x.periodDays,round:x.round})),
         ...r.boxes.filter(x=>x.ready).map(x=>({action:'sun',cycle:x.cycle,threshold:x.threshold}))
     ];
 }
 function claimButton(label,cmd,active){
     const i=claimList().findIndex(x=>JSON.stringify(x)===JSON.stringify(cmd));
     return button('pay',label,i,active&&i>=0?'primary':'',active&&i>=0);
+}
+// Calendar navigation never changes the activity day supplied by the account.
+let chosenDay='', showDates=false;
+function calendarPanel(){
+    const {day,rewards:r}=agenda;
+    if(!chosenDay||chosenDay>day)chosenDay=day;
+    const [year,month]=chosenDay.split('-').map(Number);
+    const first=new Date(Date.UTC(year,month-1,1)), end=new Date(Date.UTC(year,month,0));
+    const key=dt=>dt.toISOString().slice(0,10);
+    const prev=key(new Date(Date.UTC(year,month-2,1))),next=key(new Date(Date.UTC(year,month,1)));
+    const present=new Map();
+    for(const stamp of r.stamps){
+        if(!present.has(stamp.day))present.set(stamp.day,new Map());
+        present.get(stamp.day).set(stamp.slot,stamp);
+    }
+    const cells=Array.from({length:end.getUTCDate()},(_,i)=>{
+        const id=key(new Date(Date.UTC(year,month-1,i+1)));
+        const n=present.get(id)?.size??0;
+        return button('chooseDay',`<strong>${i+1}</strong><small>${n===5?'완성':n?n+'/5':'·'}</small>`,id,n===5?'filled':'',id<=day,
+          `aria-label="${id} 도장 ${n}개" aria-pressed="${id===chosenDay}"`);
+    }).join('');
+    const slots=present.get(chosenDay)??new Map();
+    const badges=Object.entries(dayLabels).map(([k,name])=>{
+        const entry=slots.get(k);
+        return `<span class="${entry?'marked':''}">${name}<small>${entry?(entry.claimedAt==null?'미수령':'수령'):'빈칸'}</small></span>`;
+    }).join('');
+    return `<section class="panel work dates">
+        <div class="row"><h3>출석 달력</h3>${button('chooseDay','오늘',day,'link')}</div>
+        <div class="row">${button('chooseDay','이전 달',prev,'',year>1970||month>1)}
+        <strong>${year}년 ${month}월</strong>${button('chooseDay','다음 달',next,'',next<=day)}</div>
+        <div class="dates-grid">${[...'일월화수목금토'].map(v=>'<b>'+v+'</b>').join('')}${'<span></span>'.repeat(first.getUTCDay())}${cells}</div>
+        <h3>${Number(chosenDay.slice(-2))}일 · 도장 ${slots.size} / 5</h3><div class="badges">${badges}</div>
+        <small>다섯 활동을 모두 시작한 날을 누적해요. 빈칸은 유료로 채울 수 없는 검수 버전이에요.</small>
+    </section>`;
+}
+function periodsPanel(r){
+    if(!r.periods?.length)return '';
+    const past=r.periods.filter(x=>x.claimedAt!=null);
+    const entries=r.periods.filter(x=>x.claimedAt==null);
+    const rows=entries.map(x=>`<div class="row line"><div><strong>${x.periodDays}일 · ${x.round}회차</strong>
+        <small>${x.ready?'누적 '+x.threshold+'일 달성':(x.threshold-r.fullDayCount)+'일 더 필요해요'}</small></div>
+        ${claimButton(x.amount+(x.ready?'D 받기':'D 잠김'),{action:'period',periodDays:x.periodDays,round:x.round},x.ready)}</div>`).join('');
+    return `<section class="panel work periods"><div class="row"><h3>기간 보상</h3><span class="tag">누적 ${r.fullDayCount}일</span></div>
+      <div>${rows}</div>${past.length?`<details><summary>받은 기간 보상 ${past.length}건</summary>${past.map(x=>`<p>${x.periodDays}일 · ${x.round}회차　${x.amount}D 수령</p>`).join('')}</details>`:''}</section>`;
 }
 function dayPanel(){
     if(!agenda)return '<section class="panel">일과를 다시 확인해 주세요.</section>';
@@ -433,12 +478,13 @@ function dayPanel(){
        <div>${rows}</div>${nights}
        <div class="row line"><strong>다섯 칸 보너스</strong>${claimButton(!five?'잠김':five.claimedAt!=null?'받음':five.amount+'D 받기',{action:'five',day},!!five&&five.claimedAt==null)}</div>
        <small>활동을 시작하면 도장을 찍고, 완료하면 태양을 모아요.</small>
-       </section>${doors}</div>
-       <section class="panel work"><div class="feature">${icon('sun')}<div><small>아침해 · ${r.cycle}회차</small><h3>태양 ${r.gauge} / 20</h3><p>${missing}</p></div></div>
+       ${button('dates',showDates?'달력 접기':'출석 달력 보기','','full')}
+       </section>${showDates?calendarPanel():''}${doors}</div>
+       <div class="stack"><section class="panel work"><div class="feature">${icon('sun')}<div><small>아침해 · ${r.cycle}회차</small><h3>태양 ${r.gauge} / 20</h3><p>${missing}</p></div></div>
        <progress aria-label="아침해" max="20" value="${r.gauge}"></progress>
-       <div>${boxes}</div>${others?'<h3>지난 보상</h3>'+others:''}
+       <div>${boxes}</div>${others?'<details><summary>지난 보상</summary>'+others+'</details>':''}
        ${button('payAll','현재 받을 수 있는 보상 모두 받기 · '+claimList().length,'','primary full',claimList().length>0)}
-       <small>수령 요청 후 서버 기록을 다시 확인해요. 새로 열린 상자는 다음에 받을 수 있어요.</small></section></div>`;
+       <small>수령 요청 후 서버 기록을 다시 확인해요. 새로 열린 상자는 다음에 받을 수 있어요.</small></section>${periodsPanel(r)}</div></div>`;
 }
 // Only this tab keeps taps. Send elapsed milliseconds, never a locally awarded score.
 function wakeGame(view,id){
@@ -589,6 +635,12 @@ function act(el) {
     case 'wakeStart':return doDay('wake',[{action:'start',ae:v,day:agenda.day,requestId:crypto.randomUUID()}]);
     case 'sleepEnter':return doDay('sleep',[{action:'enter'}]);
     case 'sleepClose':return doDay('sleep',[{action:'close',day:v}]);
+    case 'dates':
+        showDates=!showDates;render();
+        if(showDates)app.querySelector('.dates').scrollIntoView({block:'nearest'});
+        break;
+    case 'chooseDay':
+        chosenDay=v;render();app.querySelector('.dates button[aria-pressed=true]')?.focus({preventScroll:true});break;
     case 'pay':return doDay('rewards',[claimList()[Number(v)]]);
     case 'payAll':return doDay('rewards',claimList());
     case 'plot':plotAt(v);break;

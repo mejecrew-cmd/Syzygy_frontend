@@ -174,3 +174,15 @@ dialog::backdrop{background:#23334b77}
 #pat{height:88px;touch-action:manipulation}
 @media(max-width:530px){.bar nav{width:100%}.bar nav button{flex:auto;padding-inline:.36rem;gap:4px}.bar>small{display:none}.day .phase button{padding-inline:.5rem;font-size:.88rem}}
 @media(max-width:365px){nav button .icon{display:none}.phase small{font-size:.7rem}.day .phase{gap:4px}.day .phase button{font-size:.8rem;padding-inline:.45rem}}
+
+.dates-grid,.badges{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
+.dates-grid b{font-size:.86rem;color:var(--quiet)}
+.dates-grid button{display:grid;gap:0;justify-items:center;padding:.28rem 0;border-radius:12px;font-size:.9rem}
+.dates-grid small,.badges small{font-size:.68rem;color:#485a73}
+.dates-grid button.filled,.badges .marked{background:#c6f1e2}
+.dates-grid [aria-pressed=true]{outline:2px solid #2f487c;outline-offset:0;background:#ffdfab}
+.badges{grid-template-columns:repeat(5,minmax(0,1fr))}
+.badges>span{background:var(--paper);border-radius:12px;padding:.55rem 0;font-size:.82rem;font-weight:bold}
+.day summary{cursor:pointer;padding:.7rem 0;font-weight:bold}
+.day details[open]{max-height:280px;overflow:auto}
+@media(max-width:355px){.dates-grid,.badges{gap:2px}.dates .row button{font-size:.82rem;padding-inline:.48rem}.badges>span{font-size:.72rem}}
