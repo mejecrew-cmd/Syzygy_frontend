@@ -6,6 +6,11 @@ const api='/daily/portal', app=document.getElementById('app'), scene=document.ge
 const sheet=document.getElementById('sheet'), notice=document.getElementById('notice');
 const categories={all:'전체',stamp:'스탬프',card:'카드',diamond:'다이아',piece:'포토피스',keyring:'키링'};
 const errors={
+  PORTAL_COLLECTION_INVALID:'스티커 정보를 다시 확인해 주세요.',
+  PORTAL_COLLECTION_NOT_OWNED:'아직 모으지 않은 스티커예요.',
+  PORTAL_COLLECTION_RELOAD:'다른 곳의 변경 사항을 불러왔어요. 원하는 스티커를 다시 눌러 주세요.',
+  PORTAL_COLLECTION_ID_REUSED:'이 요청은 이미 다른 스티커에 사용됐어요.',
+  PORTAL_COLLECTION_UNAVAILABLE:'지금은 스티커 보상을 확인할 수 없어요.',
   PORTAL_RESERVED:'예약 조각은 다른 11단계 조각과만 합칠 수 있어요.',
   PORTAL_INVALID_DROP:'같은 숫자나 열린 빈칸으로 옮겨 주세요.',
   PORTAL_STORAGE_HIDDEN:'이 판에 맡긴 물건이 남아 있어 초기화하지 않았어요.',
@@ -113,6 +118,11 @@ function checkState(s) {
       b.storage.some(n=>!num(n)||n>11)))))throw Error('VERSION');
   return s;
 }
+function forget() {
+  account=null;checked=-1;pending=null;state=null;catalog=null;memberId='';page='home';
+  multiple=1;levelScroll=0;listY=0;category='all';cardId='';afterCard='';selected=-1;
+  book=null;bookKeys=[];shelf=null;claimedInDocument.clear();
+}
 // The pending byte string belongs to this document and account only. Never put it in storage.
 async function request(url,body) {
   if(!local)throw Error('BLOCKED');
@@ -145,6 +155,7 @@ async function verify() {
 }
 async function sync(action='',args={}) {
   if(!local||busy)return;
+  if(pending?.action==='sticker')return syncCollection();
   busy=true; app.setAttribute('aria-busy','true');app.inert=sheet.inert=true;document.body.setAttribute('aria-busy','true');
   delayed=setTimeout(()=>toast('여행 기록을 확인하고 있어요…'),800);
   const replay=!!pending, before=state, formerPage=page, previousMember=memberId;
@@ -181,10 +192,7 @@ async function sync(action='',args={}) {
     state={...result,event};pending=null;
   } catch(e) {
     failed=e.message;
-    if(failed==='AUTH') {
-      account=null;checked=-1;pending=null;state=null;catalog=null;memberId='';page='home';
-      multiple=1; levelScroll=0; listY=0; category='all'; cardId=''; afterCard='';
-    }
+    if(failed==='AUTH')forget();
   } finally {
     clearTimeout(delayed);toast('');busy=false;app.inert=sheet.inert=false;document.body.removeAttribute('aria-busy');
   }
@@ -361,6 +369,149 @@ function help() {
     body('10단계에서 키링을 얻어요. 두 번째 10단계를 만들어 합치고, 좌상단 11과 연결하면 사진이 완성돼요.')+button('close','계속 탐험','primary'));
 }
 
+// F01 is a separate API. Both resources share the same account and revision.
+// Only owned items can be claimed. Unowned slots come from published routes.
+const collectionApi=api+'/collection', claimedInDocument=new Set();
+let book=null,shelf=null,bookFilter='all',bookY=0,bookKeys=[];
+const sourceKey=x=>x.type+':'+x.sourceId;
+function published() {
+  const entries=new Map();
+  for(const m of catalog.members)for(const r of m.routes) {
+    if(!Array.isArray(r.itemIds)||r.itemIds.length!==10||!r.nextKeyring)throw Error('VERSION');
+    for(const [i,orig] of r.itemIds.entries()) {
+      const entry={type:i===9?'keyring':'stamp',sourceId:i===9?r.nextKeyring:orig,icon:orig};
+      const id=sourceKey(entry);
+      if(!entries.has(id))entries.set(id,entry);
+    }
+  }
+  return entries;
+}
+function checkCollection(result,command) {
+  const bad=()=>{throw Error('VERSION');};
+  if(!result||result.version!==catalog.version||![result.revision,result.diamonds,result.owned,result.pending,result.claimed].every(num)||
+    !Array.isArray(result.items)||result.items.length!==result.owned||result.owned!==result.pending+result.claimed)bad();
+  const items=new Map();
+  for(const item of result.items) {
+    const key=sourceKey(item);
+    if(!shelf.has(key)||items.has(key)||typeof item.name!=='string'||!item.name||
+        item.icon!==shelf.get(key).icon||item.amount!==1||
+        (item.claimedAt!==null&&(!num(item.claimedAt)||item.claimedAt>8640000000000000)))bad();
+    items.set(key,item);
+  }
+  if(result.items.filter(x=>x.claimedAt===null).length!==result.pending)bad();
+  if(command) {
+    const receipt=result.receipt;
+    if(!receipt||!num(receipt.claimedAt)||receipt.amount!==1||typeof receipt.requestId!=='string'||
+      sourceKey(receipt)!==sourceKey(command)||items.get(sourceKey(command))?.claimedAt!==receipt.claimedAt)bad();
+  } else if(result.receipt!==null)bad();
+  return {...result,items};
+}
+function showBook(message='') {
+  const accepts=item=>bookFilter==='all'||bookFilter===item.type;
+  const held=Array.from(book.items.values()).filter(accepts);
+  const known=bookKeys.map(key=>shelf.get(key)).filter(accepts);
+  const tabs=['all','stamp','keyring'].map(type=>
+    button('sticker-tab',categories[type],'',type,false,`aria-pressed="${type===bookFilter}"`)).join('');
+  const tiles=known.map(item=>{
+    const key=sourceKey(item),owned=book.items.get(key);
+    if(!owned)return '<span class="missing" role="img" aria-label="아직 모으지 않은 스티커">?</span>';
+    const due=owned.claimedAt===null,kind=categories[owned.type];
+    const hint=due?'무료 다이아 '+owned.amount+'개 받기':'수령 완료 · 상세';
+    return button('sticker',`<span class="medal">${icon(due?'diamond':owned.type)}</span>
+      <small>${kind} · ${due?'+'+owned.amount+'D':'수령 완료'}</small><b>${esc(owned.name)}</b>`,
+      due?'peel':'peeled',key,false,`aria-label="${kind} ${esc(owned.name)} ${hint}"`);
+  }).join('');
+  popup('collection','스티커북',
+    `<div class="line"><strong class="grow">보유 ${book.owned} · 미수령 ${book.pending}</strong>${icon('diamond')}<b>무료 ${book.diamonds}개</b></div>
+     <div class="controls">${tabs}</div>
+     <div class="line"><b>${held.length}/${known.length}</b><small class="grow" role="status">${esc(message||'분홍 스티커를 한 장씩 눌러 보상을 받으세요.')}</small></div>
+     <div class="sticker-grid">${tiles}</div>`);
+  sheet.querySelector('.sticker-grid').scrollTop=bookY;
+}
+function tapSticker(key) {
+  const item=book?.items.get(key);
+  if(!item||modal!=='collection'||busy||pending)return;
+  bookY=sheet.querySelector('.sticker-grid').scrollTop;
+  if(item.claimedAt===null){syncCollection(item);return;}
+  const date=new Date(item.claimedAt).toLocaleDateString('ko-KR');
+  popup('sticker-detail',categories[item.type]+' 상세',
+    `<div class="sky hero stamp-frame">${icon(item.type)}<h2>${esc(item.name)}</h2>
+      <small>${esc(date)} · 무료 다이아 ${item.amount}개 수령</small></div>`+
+    body(item.type==='stamp'?'여행에서 물건을 처음 발견한 기록이에요.':'10단계 물건을 처음 완성한 기록이에요.')+
+    button('close','스티커북으로'));
+}
+async function syncCollection(item) {
+  if(!local||busy||!board()||pending&&pending.action!=='sticker')return;
+  const replay=!!pending, previous=state.active, started=performance.now(), at=generation;
+  let status='',failure='',receipt,command,latest,refreshed;
+  busy=true;app.inert=sheet.inert=true;app.setAttribute('aria-busy','true');document.body.setAttribute('aria-busy','true');
+  try {
+    if(!item||replay||checked!==generation)await verify();
+    shelf=published();
+    if(item&&!pending) {
+      const body={revision:book.revision,requestId:crypto.randomUUID(),type:item.type,sourceId:item.sourceId};
+      pending=Object.freeze({action:'sticker',body:JSON.stringify(body)});
+    }
+    if(pending) {
+      command=JSON.parse(pending.body);
+      try {
+        refreshed=checkCollection(await request(collectionApi,pending.body),command);
+        receipt=refreshed.receipt;
+      } catch(e) {
+        if(!e.rejected)throw e;
+        pending=null;
+        status=errors[e.message]||'보상을 받을 수 없어요. 스티커를 다시 확인해 주세요.';
+      }
+    }
+    // Always reread the board after a write, including a duplicate or a 409.
+    if(!refreshed)refreshed=checkCollection(await request(collectionApi));
+    latest=checkState(await request(api));
+    if(refreshed.revision!==latest.revision||latest.diamonds!==refreshed.diamonds) {
+      refreshed=checkCollection(await request(collectionApi));
+      if(refreshed.revision!==latest.revision||latest.diamonds!==refreshed.diamonds)throw Error('OFFLINE');
+    }
+    if(replay||at!==generation||performance.now()-started>1200)await verify();
+    if(latest.revision<state.revision)throw Error('OFFLINE');
+    if(receipt) {
+      const same=receipt.requestId===command.requestId&&!claimedInDocument.has(receipt.requestId);
+      status=same?'무료 다이아 '+receipt.amount+'개를 받았어요.':'이미 받은 스티커예요. 수령 기록을 확인했어요.';
+      claimedInDocument.add(receipt.requestId);
+    }
+    pending=null;book=refreshed;state=latest;
+  } catch(e) {
+    failure=e.message;
+    if(failure==='AUTH')forget();
+  } finally {
+    busy=false;app.inert=sheet.inert=false;app.setAttribute('aria-busy','false');document.body.removeAttribute('aria-busy');
+  }
+  if(failure==='AUTH') {
+    closeModal();page='blocked';delete app.dataset.revision;app.dataset.screen='blocked';
+    scene.innerHTML=`<section class="pane stack">${title('로그인 상태가 바뀌었어요')}${body('현재 계정으로 여행 기록을 다시 확인해 주세요.')}${button('retry','다시 연결','primary')}</section>`;
+    return;
+  }
+  if(failure) {
+    popup('sticker-retry','수령 기록 확인',
+      body(pending?'응답을 확인하지 못했어요. 같은 요청으로 다시 확인해 주세요.':'스티커북을 불러오지 못했어요. 판에는 영향을 주지 않아요.')+
+      button('sticker-retry',pending?'같은 요청으로 다시 확인':'다시 읽기','primary'),!!pending);
+    return;
+  }
+  if(previous!==state.active) {
+    if(board())memberId=board().member;
+    book=null;bookKeys=[];show(board()?'play':'list');toast('다른 곳에서 변경한 여행 기록을 불러왔어요.');return;
+  }
+  render();
+  if(!bookKeys.length) {
+    const pendingIds=[],claimedIds=[],absentIds=[];
+    for(const key of shelf.keys()) {
+      const owned=book.items.get(key);
+      (!owned?absentIds:owned.claimedAt===null?pendingIds:claimedIds).push(key);
+    }
+    // Keep positions fixed until close. A second tap must never claim a different item.
+    bookKeys=[...pendingIds,...claimedIds,...absentIds];
+  }
+  showBook(status);
+}
+
 function energy() {
   const p=progress(memberId),m=member(memberId),gain=100-p.energy;
   popup('energy',esc(m.name)+'의 여행 상자',
@@ -426,6 +577,7 @@ function rewards() {
   const rows=list.map(x=>button('reward',medal(x.kind)+`<span><small>${categories[x.kind]}</small>
     <b>${esc(x.name)}</b></span>×${x.qty}`,'row',x.id)).join('');
   popup('rewards','획득 보상',cap(esc(activeMember().name)+' · '+esc(route().title))+
+    button('collection',icon('stamp')+' 스티커북 · 보상 받기','secondary')+
     `<div class="controls">${tabs}</div><div class="scroll">${rows||body('아직 획득한 보상이 없어요.')}</div>`);
   sheet.querySelector('.scroll').scrollTop=scrollAt;
 }
@@ -437,7 +589,7 @@ function rewardDetail(id,fromCard=false) {
   const sticker=item.kind==='diamond'&&item.id.startsWith('STICKER-');
   popup(fromCard?'card-detail':'detail',categories[item.kind]+' 상세',
     `<div class="${cls} ${theme(route())}">${icon(item.kind)}<h2>${esc(item.name)}</h2><b>×${item.qty}</b></div>`+
-    body(esc(activeMember().name)+' · '+esc(route().title))+(sticker?body('획득한 스티커예요. 무료 다이아 잔액에는 아직 반영되지 않았어요.'):'')+button('close',fromCard?'축하 화면으로':'목록으로'));
+    body(esc(activeMember().name)+' · '+esc(route().title))+(sticker?body('키링을 처음 얻으면 스티커가 생겨요. 스티커북에서 수령 상태를 확인하세요.'):'')+button('close',fromCard?'축하 화면으로':'목록으로'));
 }
 function celebrate() {
   const b=board(),r=route(),next=nextRoute();
@@ -464,7 +616,9 @@ function celebrate() {
   return true;
 }
 function dismiss() {
-  if(busy||modal==='card')return;
+  if(busy||modal==='card'||pending?.action==='sticker')return;
+  if(modal==='sticker-detail'){showBook();return;}
+  if(['collection','sticker-retry'].includes(modal)){book=null;bookKeys=[];rewards();return;}
   if(modal==='detail'){rewards();return;}
   if(modal==='card-detail'||modal==='milestone'){closeModal();celebrate();return;}
   if(modal==='ask-expand'){storage();return;}
@@ -530,6 +684,12 @@ function act(action,v) {
       else if(!free())toast(errors.PORTAL_FULL);
       else boardCommand('supply',{multiplier:multiple});
       break;
+    case 'collection':
+      scrollAt=sheet.querySelector('.scroll').scrollTop;
+      bookFilter='all';bookY=0;bookKeys=[];book=null;syncCollection();break;
+    case 'sticker-retry':syncCollection();break;
+    case 'sticker-tab':bookFilter=v;bookY=0;showBook();break;
+    case 'sticker':tapSticker(v);break;
     case 'rewards':category='all';scrollAt=0;rewards();break;
     case 'filter':category=v;scrollAt=0;rewards();break;
     case 'reward':rewardDetail(v);break;
