@@ -65,7 +65,7 @@ function reconcile(p) {
 async function getJSON(url,body) {
   if(!local)throw Error('BLOCKED');
   const headers={};
-  if(url.startsWith(path)||url.startsWith(shopApi)||url===couponApi||url===linkApi||url===wheelApi) {
+  if(url.startsWith(path)||url.startsWith(shopApi)||url===couponApi||url===linkApi||url===wheelApi||url===deliveryApi) {
     if(!account)throw Error('AUTH');
     headers['X-Daily-Account']=account;
   }
@@ -101,6 +101,7 @@ function close() {
 }
 function popup(name,heading,body) {
   if(!sheet.open)returnFocus=document.activeElement;
+  if(deliveryEnabled)sheet.dataset.delivery=String(name.startsWith('delivery-'));
   mode=name;sheet.dataset.screen=name==='entry'?'G01-01':name==='shop'?'G059':name;
   sheet.innerHTML=`<div class="stack"><div class="line"><h2 id="dialog-title" class="grow" tabindex="-1">${heading}</h2>
     ${button('close',icon('close'),'plain','', 'aria-label="닫기"')}</div>${body}</div>`;
@@ -112,7 +113,7 @@ function lock(on) {
 }
 function fail(reason) {
   close();data=null;selected=null;lastNote='';warning='';
-  if(reason==='AUTH'){resetWheel();resetLinks();resetShop();awaitingCoupon=null;account=null;pending=null;source='';kind='';tab='entries';}
+  if(reason==='AUTH'){resetDelivery();resetWheel();resetLinks();resetShop();awaitingCoupon=null;account=null;pending=null;source='';kind='';tab='entries';}
   const msg=reason==='AUTH'?'로그인 상태가 바뀌었어요. 로컬 검수 계정으로 다시 연결해 주세요.':
     pending?'요청이 처리됐는지 아직 알 수 없어요. 이 탭에서 같은 요청으로 확인하세요.':
     reason==='INVALID'?'지갑 수량이나 기간을 확인할 수 없어요. 서버 기록을 다시 확인해 주세요.':
@@ -271,7 +272,360 @@ function askSpend(o,note) {
 const couponApi='/daily/coupons';
 // G03-01 · local, static QA content only. No media URLs, trackers or player.
 // G03-03 / T36. This review client never chooses a prize or updates a balance.
-const wheelEnabled=local&&location.search==='?shop=1&sponsor=1&links=1&wheel=1';
+// G02-03 / T33. Only two synthetic destinations. No customer fields,
+// payment, shipping, support, or wallet writes are available on these screens.
+const deliveryEnabled=local&&location.search==='?shop=1&sponsor=1&links=1&wheel=1&delivery=1';
+const deliveryApi='/daily/delivery';
+const deliveryTitles={
+  WAITING:'재고 예약 중',EXPIRED:'예약 만료 · 승인 확인 중',BUYER_APPROVED:'구매자 승인 · 서버 확인 중',
+  SOLD_OUT_CANCEL_PENDING:'품절 · 결제 취소 접수',CANCEL_PENDING:'취소 접수',CANCELED:'모의 취소 완료',
+  GRANT_PENDING:'서버 확인 · 모의 지급 대기',GRANTED:'모의 지급 기록 완료',SHIP_REQUESTED:'모의 출고 요청 완료'
+};
+const deliveryNotes={
+  WAITING:'시험 재고를 잡아 뒀어요. 창을 닫아도 예약은 남아요.',
+  EXPIRED:'늦게 승인이 오면 재고를 다시 확인해요. 새 주문을 만들지 마세요.',
+  BUYER_APPROVED:'구매자 확인만 끝났어요. 서버가 재고와 주문 조건을 확인하고 있어요.',
+  SOLD_OUT_CANCEL_PENDING:'재고를 다시 확인했지만 사은품이 품절됐어요. 취소 결과를 기다리고 있어요.',
+  CANCEL_PENDING:'취소 요청을 접수했어요. 최종 결과를 기다리고 있어요.',
+  CANCELED:'모의 주문이 취소됐어요. 실제 결제나 환불은 없어요.',
+  GRANT_PENDING:'재고를 다시 확보했어요. 모의 지급 기록을 기다리고 있어요.',
+  GRANTED:'예시 지급 기록만 남겼어요. 실제 지갑은 그대로예요.',
+  SHIP_REQUESTED:'출고 요청 기록만 남겼어요. 실물 발송은 없어요.'
+};
+const deliveryService={cancel:'취소',exchange:'교환',return:'반품'};
+const deliveryArea={QA_A:'시험 배송지 A',QA_B:'시험 배송지 B'};
+const deliveryBtn=(name,label,cls='',val='',enabled=true)=>button('delivery-'+name,label,cls,val,enabled?'':'disabled');
+const deliveryGroup=(...items)=>'<div class="delivery-controls">'+items.join('')+'</div>';
+const viewingDelivery=()=>mode.startsWith('delivery-');
+const deliveryUUID=x=>typeof x==='string'&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(x);
+let deliveryState=null,deliveryDraft=null,deliveryQuote=null,deliveryId='',deliveryLost=null;
+let deliveryEpoch=0,deliveryTimer=0,deliveryServiceChoice='',deliveryClock=0;
+function stopDelivery(){clearTimeout(deliveryTimer);deliveryTimer=0;}
+function resetDelivery(){
+  stopDelivery();deliveryEpoch++;
+  deliveryState=deliveryDraft=deliveryQuote=deliveryLost=null;
+  deliveryId=deliveryServiceChoice='';
+}
+function deliveryCheck(ok){if(!ok)throw Error('INVALID');}
+function deliveryPayload(s,cmd){
+  deliveryCheck(s?.mode==='trial'&&s.noticeVersion==='qa-notice-v1'&&time(s.serverTime)&&num(s.revision)&&
+    Array.isArray(s.products)&&s.products.length===2&&Array.isArray(s.addresses)&&s.addresses.length===2&&
+    Array.isArray(s.orders));
+  const products=new Map(),areas=new Map(),orders=new Map();
+  for(const a of s.addresses){
+    deliveryCheck(a&&Object.hasOwn(deliveryArea,a.id)&&!areas.has(a.id)&&num(a.feeMinor));
+    areas.set(a.id,a);
+  }
+  for(const p of s.products){
+    deliveryCheck(p&&['QA_PACK_A','QA_PACK_B'].includes(p.id)&&!products.has(p.id)&&text(p.name)&&text(p.giftName)&&
+      p.name.length<=90&&p.giftName.length<=90&&p.quantity===1&&num(p.paid)&&num(p.bonus)&&
+      p.currency==='KRW'&&num(p.unitMinor)&&p.unitMinor>0&&[0,1].includes(p.stock)&&Array.isArray(p.addressIds)&&
+      p.addressIds.length>0&&p.addressIds.every(id=>areas.has(id))&&new Set(p.addressIds).size===p.addressIds.length);
+    products.set(p.id,p);
+  }
+  function terms(r){
+    deliveryCheck(r&&deliveryUUID(r.id)&&products.get(r.productId)?.addressIds.includes(r.addressId)&&
+      r.quantity===1&&r.currency==='KRW'&&num(r.unitMinor)&&r.unitMinor>0&&num(r.feeMinor)&&num(r.totalMinor)&&
+      r.totalMinor===r.unitMinor+r.feeMinor&&time(r.expiresAt)&&r.noticeVersion===s.noticeVersion);
+  }
+  for(const o of s.orders){
+    terms(o);
+    deliveryCheck(!orders.has(o.id)&&deliveryUUID(o.requestId)&&time(o.reservedAt)&&o.reservedAt<o.expiresAt&&
+      Object.hasOwn(deliveryTitles,o.status)&&[null,'exchange','return'].includes(o.service)&&
+      ['canChange','canCancel','canReturn','canExchange'].every(k=>typeof o[k]==='boolean')&&
+      ['buyerApprovedAt','confirmedAt','consumedAt','cancelRequestedAt','canceledAt','grantedAt','shipmentRequestedAt',
+        'serviceRequestedAt','changeRequestedAt','changeConfirmedAt'].every(k=>o[k]===null||
+          time(o[k])&&o[k]>=o.reservedAt&&o[k]<=s.serverTime)&&
+      (o.nextAt===null||time(o.nextAt))&&num(o.originalTotalMinor)&&
+      [o.approvedTotalMinor,o.confirmedTotalMinor].every(n=>n===null||num(n)));
+    deliveryCheck((o.status==='SHIP_REQUESTED')===(o.shipmentRequestedAt!==null)&&
+      (o.status==='GRANTED'||o.status==='SHIP_REQUESTED')===(o.grantedAt!==null)&&
+      (o.status==='CANCELED')===(o.canceledAt!==null)&&
+      (o.service===null)===(o.serviceRequestedAt===null)&&(!o.service||o.shipmentRequestedAt!==null));
+    if(o.grantedAt!==null)deliveryCheck(o.confirmedAt!==null&&o.consumedAt!==null&&o.confirmedAt<=o.grantedAt);
+    if(o.shipmentRequestedAt!==null)deliveryCheck(o.shipmentRequestedAt>=o.grantedAt&&!o.canChange);
+    if(o.status.endsWith('CANCEL_PENDING'))deliveryCheck(o.cancelRequestedAt!==null&&o.canceledAt===null);
+    orders.set(o.id,o);
+  }
+  if(cmd?.action==='quote'){
+    const q=s.quote;
+    terms(q);
+    deliveryCheck(q.version==='qa-delivery-v1'&&q.productId===cmd.productId&&q.addressId===cmd.addressId&&
+      q.orderId===(cmd.orderId??null)&&q.feeMinor===areas.get(q.addressId).feeMinor&&q.expiresAt>s.serverTime);
+  }else deliveryCheck(s.quote===null);
+  if(!cmd||(cmd.action==='quote'&&!cmd.orderId))deliveryCheck(s.selected===null);
+  else{
+    const o=orders.get(s.selected?.id);
+    deliveryCheck(o&&Object.keys(o).every(k=>s.selected[k]===o[k])&&
+      (cmd.action==='reserve'?o.requestId===cmd.requestId:o.id===cmd.orderId));
+  }
+  return s;
+}
+const deliveryProduct=id=>deliveryState.products.find(p=>p.id===id);
+const deliveryOrder=()=>deliveryState.orders.find(o=>o.id===deliveryId);
+const deliveryTime=n=>new Intl.DateTimeFormat('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',
+  second:'2-digit',hourCycle:'h23'}).format(n);
+function deliveryArt(){
+  return '<svg class="delivery-icon" viewBox="0 0 56 56" aria-hidden="true">'+
+    '<path d="M7 20l21-9 21 9v23L28 52 7 43z" fill="#efac68"/>'+
+    '<path d="M7 20l21 9v23L7 43z" fill="#ffda91"/><path d="M5 16l23-9 23 9-23 10z" fill="#ffefd1"/>'+
+    '<path d="M5 16v7l23 10 23-10v-7L28 26z" fill="#ffcd83"/><path d="M28 26v7"/>'+
+    '<path d="M17 47V21l21-9 6 2-21 10v26zM39 47V21l-21-9-6 2 21 10v26z" fill="#f68ca0"/>'+
+    '<path d="M28 15C10 13 15 1 21 4c4 2 5 6 7 11 2-5 3-9 7-11 6-3 11 9-7 11z" fill="#ffacb9"/></svg>';
+}
+function deliveryPanel(view,screen,title,body){
+  stopDelivery();
+  popup('delivery-'+view,title,disclaimer+body);
+  sheet.dataset.screen=screen;
+}
+function deliveryList(orders=false,note=''){
+  const s=deliveryState;
+  const rows=orders?s.orders.map(o=>deliveryBtn('order','<span>'+icon('ticket')+'</span><span><b>'+
+    esc(deliveryProduct(o.productId).name)+'</b><small>'+esc(deliveryTime(o.reservedAt))+' · '+deliveryTitles[o.status]+
+    '</small><small>'+esc(o.id.slice(-8))+'</small></span>','delivery-tile',o.id)):
+    s.products.map(p=>deliveryBtn('product',deliveryArt()+'<span><b>'+esc(p.name)+'</b><small>'+esc(p.giftName)+
+      ' ×1 · '+(p.stock?'잔여 1개':'품절')+'</small><small>상품 예시가 '+krw(p.unitMinor)+'</small></span>','delivery-tile',p.id));
+  deliveryPanel(orders?'orders':'catalog',orders?'G051':'G045',orders?'시험 주문 내역':'사은품 포함 팩',
+    '<nav aria-label="모의 배송 메뉴">'+button('delivery-catalog','상품','','',pressed(!orders))+
+    button('delivery-orders','주문 내역','','',pressed(orders))+'</nav>'+
+    (note?'<p class="warning" role="alert">'+esc(note)+'</p>':'')+
+    (rows.join('')||'<p class="empty">아직 시험 주문이 없어요.</p>')+deliveryBtn('exit','지갑으로'));
+}
+function deliveryDetails(){
+  const p=deliveryProduct(deliveryDraft.productId);
+  const areas=deliveryState.addresses.filter(a=>p.addressIds.includes(a.id));
+  const open=deliveryState.orders.find(o=>o.productId===p.id&&o.status!=='CANCELED');
+  deliveryPanel('product','G048','사은품 포함 팩',
+    '<div class="delivery-hero">'+deliveryArt()+'<div><b>'+esc(p.name)+'</b><p>'+esc(p.giftName)+' ×1</p></div></div>'+
+    meta([['예시 다이아',pack(p)],['재고',p.stock?'1개':'품절'],['상품 예시가',krw(p.unitMinor)+' · KRW'],
+      ...areas.map(a=>[deliveryArea[a.id],'배송비 '+krw(a.feeMinor)+' · 합계 '+krw(p.unitMinor+a.feeMinor)])])+
+    '<p>표시된 시험 지역만 선택할 수 있어요. 실물 발송 일정은 없어요. 예약이 끝나기 전까지만 취소를 요청할 수 있어요.</p>'+
+    (open?deliveryBtn('order','기존 주문 확인','secondary',open.id):deliveryBtn('next',p.stock?'시험 배송지 선택':'품절','primary','',!!p.stock))+
+    deliveryBtn('catalog','상품 목록'));
+}
+function deliveryAddress(){
+  const d=deliveryDraft,p=deliveryProduct(d.productId);
+  const old=d.orderId?deliveryOrder():null;
+  deliveryPanel('address','G049',old?'시험 배송지 변경':'시험 배송지 선택',
+    '<p>미리 정한 시험 배송지만 사용해요. 개인 정보는 입력할 수 없어요.</p>'+
+    '<div class="delivery-addresses">'+deliveryState.addresses.map(a=>{
+      const allowed=p.addressIds.includes(a.id),same=old?.addressId===a.id;
+      return button('delivery-address',deliveryArea[a.id]+'<span>'+(!allowed?'배송 불가':same?'현재 선택':'배송비 '+krw(a.feeMinor))+
+        '</span>','',a.id,pressed(d.addressId===a.id)+(!allowed||same?' disabled':''));
+    }).join('')+'</div>'+
+    '<p class="delivery-note">배송지를 바꾸면 배송비와 합계를 다시 확인해요.</p>'+
+    deliveryBtn('notice',d.agreed?'안내 확인 완료 · 다시 보기':'시험 배송 안내 확인',d.agreed?'':'secondary')+
+    controls(deliveryBtn('back','뒤로'),deliveryBtn('quote','주문 확인','primary','',!!d.addressId&&d.agreed)));
+}
+function deliveryNotice(){
+  deliveryPanel('notice','G060','시험 배송 안내',
+    '<h3>가상 배송지로만 시험해요.</h3>'+
+    '<p>선택한 시험 배송지 번호를 모의 주문에만 연결해요. 회원 정보에는 복사하지 않아요.</p>'+
+    '<p>이름이나 연락처, 실제 주소는 받지 않아요. 외부 배송 위탁과 제3자 전달도 없어요.</p>'+
+    '<small>로컬 검수 세션에서만 사용 · '+esc(deliveryState.noticeVersion)+'</small>'+
+    '<p>표시 내용을 확인해도 실제 결제나 발송이 진행되지 않아요.</p>'+
+    controls(deliveryBtn('back','뒤로'),deliveryBtn('agree','내용 확인','primary')));
+}
+function deliveryConfirm(){
+  const q=deliveryQuote,p=deliveryProduct(q.productId),old=q.orderId?deliveryOrder():null;
+  const diff=old?q.totalMinor-old.totalMinor:0;
+  deliveryPanel('confirm','G050',old?'변경 조건 확인':'모의 주문 확인',
+    '<h3>'+esc(p.name)+' ×1</h3>'+
+    meta([['모의 구성',pack(p)],['사은품',esc(p.giftName)+' ×1'],['방식','모의 예약 · KRW'],
+      ['상품 금액',krw(q.unitMinor)],['시험 배송지',deliveryArea[q.addressId]],['배송비',krw(q.feeMinor)],
+      ...(old?[['이전 합계',krw(old.totalMinor)],['차이',(diff>0?'+':'')+krw(diff)]]:[]),
+      ['확인할 합계','<strong class="shop-total">'+krw(q.totalMinor)+'</strong>']])+
+    '<p>표시된 시험 조건에 동의하면 '+(old?'변경을 요청해요.':'재고를 예약해요.')+' 실제 비용은 없어요.</p>'+
+    '<small>견적 만료 · '+esc(deliveryTime(q.expiresAt))+' (기기 시각)</small>'+
+    deliveryBtn(old?'change':'reserve',old?'변경 금액 확인 및 요청':'조건 동의 및 모의 예약','primary')+
+    controls(deliveryBtn('edit','수정'),deliveryBtn('discard',old?'변경 취소':'예약하지 않기')));
+}
+function deliverySummary(o){
+  const service=o.service?deliveryService[o.service]+' 접수 · ':'';
+  const pending=o.changeRequestedAt!==null&&o.changeConfirmedAt===null&&!o.status.includes('CANCEL');
+  const changed=o.changeConfirmedAt!==null&&!pending&&o.confirmedTotalMinor!==null&&o.approvedTotalMinor!==o.confirmedTotalMinor;
+  return '<section class="delivery-summary stack" data-status="'+o.status+'" aria-live="polite">'+
+    '<h3>'+service+deliveryTitles[o.status]+'</h3><p>'+deliveryNotes[o.status]+'</p>'+
+    (pending?'<p>변경 금액을 확인하고 있어요.</p>':changed?'<p>배송지 변경 후 서버가 새 합계를 확인했어요.</p>':'')+
+    (o.nextAt===null?'':'<small class="delivery-time">다음 조회 · '+esc(deliveryTime(o.nextAt))+' (기기 시각)</small>')+'</section>';
+}
+function deliveryStatusRows(o){
+  return meta([['구매자 승인',o.buyerApprovedAt===null?'미확인':'확인 · '+krw(o.approvedTotalMinor)],
+    ['서버 확인',o.confirmedAt===null?'미확인':'확인 · '+krw(o.confirmedTotalMinor)],
+    ['취소',o.canceledAt!==null?'모의 취소 완료':o.cancelRequestedAt!==null?'접수 · 결과 대기':'접수 없음'],
+    ['모의 지급',o.grantedAt===null?'기록 없음':'원주문 1건'],['출고 요청',o.shipmentRequestedAt===null?'기록 없음':'시험 기록 1건']]);
+}
+function deliveryRecord(result=false,note=''){
+  const o=deliveryOrder(),p=deliveryProduct(o.productId),status=deliverySummary(o);
+  const heading='<h3>'+esc(p.name)+'</h3><code class="delivery-ref">'+esc(o.id)+'</code>';
+  const actions=deliveryGroup(deliveryBtn('check',result?'주문 상세':'다시 확인','secondary'),deliveryBtn('orders','주문 내역'));
+  const service=o.canCancel||o.canReturn||o.canExchange;
+  const detail=meta([['주문 시각',esc(deliveryTime(o.reservedAt))],['사은품',esc(p.giftName)+' ×1'],['시험 배송지',deliveryArea[o.addressId]],
+    ['최초 견적',krw(o.originalTotalMinor)],['배송비',krw(o.feeMinor)],['현재 합계',krw(o.totalMinor)+' · KRW']]);
+  deliveryPanel(result?'result':'order',result?'G047':'G051',result?'모의 처리 결과':'주문 · 배송 조회',
+    (note?'<p class="warning" role="alert">'+esc(note)+'</p>':'')+status+heading+actions+
+    (result?'':deliveryGroup(o.canChange&&p.addressIds.length>1?deliveryBtn('modify','배송지 변경'):'',
+      deliveryBtn('service',o.canCancel?'예약 취소 · 문의':service?'반품 · 교환 문의':'주문 문의')))+
+    deliveryStatusRows(o)+(result?'<p>실제 지갑 변동과 발송은 없어요.</p>':detail)+deliveryBtn('exit','지갑으로'));
+  if(o.nextAt!==null&&!document.hidden){
+    deliveryTimer=setTimeout(()=>{if(!busy&&['delivery-result','delivery-order'].includes(mode)&&!document.hidden)
+      deliveryRead('poll');},Math.max(1300,o.nextAt-deliveryState.serverTime-(performance.now()-deliveryClock)+100));
+  }
+}
+function deliverySupport(){
+  const o=deliveryOrder();
+  const choices=[o.canCancel?'cancel':'',o.canReturn?'return':'',o.canExchange?'exchange':''].filter(Boolean);
+  const ch=deliveryServiceChoice;
+  deliveryPanel('service','G061','주문 취소 · 문의',deliverySummary(o)+
+    '<code class="delivery-ref">'+esc(o.id)+'</code>'+
+    '<p>문의에는 위 시험 주문 번호만 사용해요. 실제 상담이나 환불로 연결되지 않아요.</p>'+
+    (o.shipmentRequestedAt!==null?'<p>출고 요청 뒤에는 배송지를 직접 바꿀 수 없어요. 반품이나 교환은 한 종류만 접수돼요.</p>':'')+
+    (ch?'<p>'+deliveryService[ch]+' 요청을 시험할까요? 요청만으로 실제 지갑은 바뀌지 않아요.</p>'+
+      deliveryBtn(ch,deliveryService[ch]+' 접수 확인','primary'):
+      deliveryGroup(...choices.map(k=>deliveryBtn('ask',deliveryService[k]+' 요청','',k))))+
+    deliveryBtn('back',ch?'이전':'주문 상세'));
+}
+
+function deliveryRecovery(note){
+  deliveryPanel('recovery','G051','서버 기록 확인',
+    '<p class="warning" role="alert">'+esc(note)+'</p>'+
+    '<p>요청을 반복하지 않고 시험 주문 기록부터 확인해요.</p>'+
+    deliveryBtn('recover','기존 주문 확인','primary')+deliveryBtn('exit','지갑으로'));
+}
+function deliveryBack(){
+  if(mode==='delivery-notice')return deliveryAddress();
+  if(mode==='delivery-confirm'){deliveryQuote=null;return deliveryAddress();}
+  if(mode==='delivery-address')return deliveryDraft.orderId?deliveryRecord():deliveryDetails();
+  if(mode==='delivery-product')return deliveryList();
+  if(mode==='delivery-service'){
+    if(deliveryServiceChoice){deliveryServiceChoice='';deliverySupport();return;}
+    return deliveryRead('check');
+  }
+  if(['delivery-result','delivery-order'].includes(mode))return deliveryRead('orders');
+  stopDelivery();close();
+}
+function deliveryAction(action,value){
+  if(!deliveryEnabled||!data||busy||pending)return;
+  if(action==='delivery'){deliveryRead(deliveryLost?'recover':'catalog');return;}
+  if(!viewingDelivery())return;
+  const name=action.replace(/^delivery-/,'');
+  if(['back','close','edit'].includes(name)){deliveryBack();return;}
+  if(name==='exit'){stopDelivery();close();return;}
+  if(['catalog','orders','recover'].includes(name)){deliveryRead(name);return;}
+  if(name==='product'&&mode==='delivery-catalog'&&deliveryProduct(value)){
+    if(deliveryDraft?.productId!==value||deliveryDraft.orderId)
+      deliveryDraft={productId:value,addressId:'',orderId:null,agreed:false};
+    deliveryDetails();return;
+  }
+  if(name==='order'&&deliveryState.orders.some(o=>o.id===value)){
+    deliveryId=value;deliveryRead('check');return;
+  }
+  if(name==='next'&&mode==='delivery-product'){deliveryAddress();return;}
+  if(name==='address'&&mode==='delivery-address'&&deliveryProduct(deliveryDraft.productId).addressIds.includes(value)){
+    if(deliveryDraft.addressId!==value)Object.assign(deliveryDraft,{addressId:value,agreed:false});
+    deliveryAddress();return;
+  }
+  if(name==='notice'&&mode==='delivery-address'){deliveryNotice();return;}
+  if(name==='agree'&&mode==='delivery-notice'){deliveryDraft.agreed=true;deliveryAddress();return;}
+  if(name==='quote'&&mode==='delivery-address'&&deliveryDraft.agreed&&deliveryDraft.addressId){
+    deliveryRead('quote');return;
+  }
+  if(name==='discard'&&mode==='delivery-confirm'){
+    deliveryQuote=null;
+    if(deliveryDraft.orderId)deliveryRead('check');else deliveryDetails();
+    return;
+  }
+  if(['reserve','change'].includes(name)&&mode==='delivery-confirm'&&deliveryQuote&&deliveryDraft.agreed&&
+    (!!deliveryQuote.orderId===(name==='change'))){deliveryRead(name);return;}
+  const o=deliveryOrder();
+  if(!o)return;
+  if(name==='check'){deliveryRead('check');return;}
+  if(name==='modify'&&o.canChange&&mode==='delivery-order'){
+    deliveryDraft={productId:o.productId,addressId:'',orderId:o.id,agreed:false};
+    deliveryAddress();return;
+  }
+  if(name==='service'&&mode==='delivery-order'){deliveryServiceChoice='';deliverySupport();return;}
+  if(mode!=='delivery-service')return;
+  const allowed=k=>(k==='cancel'&&o.canCancel)||(k==='return'&&o.canReturn)||(k==='exchange'&&o.canExchange);
+  if(name==='ask'&&allowed(value)){deliveryServiceChoice=value;deliverySupport();return;}
+  if(name===deliveryServiceChoice&&allowed(name))deliveryRead(name);
+}
+async function deliveryRead(name){
+  if(!deliveryEnabled||!data||busy||pending)return;
+  const epoch=deliveryEpoch,previous=deliveryState,view=mode;
+  const oldFocus=document.activeElement?.dataset?.action,oldTop=sheet.scrollTop;
+  let cmd,x,problem,conflict=false;
+  if(name==='quote'){
+    const d=deliveryDraft;
+    cmd={action:name,productId:d.productId,addressId:d.addressId,quantity:1,
+      noticeVersion:previous.noticeVersion,...(d.orderId?{orderId:d.orderId}:{})};
+  }else if(['reserve','change'].includes(name)){
+    cmd={action:name,quoteId:deliveryQuote.id,requestId:crypto.randomUUID(),
+      ...(name==='change'?{orderId:deliveryId}:{})};
+  }else if(name==='check')cmd={action:name,orderId:deliveryId};
+  else if(Object.hasOwn(deliveryService,name))cmd={action:name,orderId:deliveryId,requestId:crypto.randomUUID()};
+  stopDelivery();stopLinks();lock(true);
+  try{
+    await identify();
+    if(epoch!==deliveryEpoch)return;
+    if(cmd?.requestId)deliveryLost={requestId:cmd.requestId,orderId:cmd.orderId??null};
+    try{
+      x=deliveryPayload(await getJSON(deliveryApi,cmd?JSON.stringify(cmd):undefined),cmd);
+    }catch(e){
+      if(e.status!==409)throw e;
+      conflict=true;
+      x=deliveryPayload(await getJSON(deliveryApi));
+    }
+    await identify();
+    if(previous)deliveryCheck(x.revision>=previous.revision&&x.serverTime>=previous.serverTime);
+    if(!conflict&&['reserve','change'].includes(name)){
+      deliveryCheck(['addressId','productId','quantity','unitMinor','feeMinor','totalMinor','currency','noticeVersion']
+        .every(k=>x.selected[k]===deliveryQuote[k]));
+    }
+  }catch(e){problem=e.message||'OFFLINE';}
+  finally{lock(false);}
+  if(epoch!==deliveryEpoch)return;
+  if(problem==='AUTH'){fail('AUTH');return;}
+  if(problem){
+    deliveryRecovery(problem==='INVALID'?'서버의 주문 정보가 일치하지 않아요.':'서버에서 상태를 확인하지 못했어요.');
+    return;
+  }
+  const lost=deliveryLost;deliveryLost=null;
+  deliveryState=x;deliveryClock=performance.now();
+  if(conflict){
+    deliveryQuote=null;
+    if(cmd?.orderId&&deliveryOrder())deliveryRecord(false,'주문 조건이 바뀌었어요. 최신 상태를 확인하세요.');
+    else deliveryList(false,'재고나 견적이 바뀌었어요. 최신 조건을 다시 확인하세요.');
+    return;
+  }
+  if(name==='recover'){
+    const found=lost?x.orders.find(o=>lost.orderId?o.id===lost.orderId:o.requestId===lost.requestId):null;
+    deliveryQuote=null;
+    if(found){deliveryId=found.id;deliveryRecord(false,'서버에 저장된 주문을 다시 확인했어요.');}
+    else deliveryList(true,'현재 저장된 시험 주문을 확인하세요.');
+    return;
+  }
+  if(name==='quote'){deliveryQuote=x.quote;deliveryConfirm();return;}
+  if(name==='orders'||name==='catalog'){deliveryList(name==='orders');return;}
+  if(x.selected)deliveryId=x.selected.id;
+  if(!deliveryOrder()){deliveryList(true);return;}
+  if(cmd?.requestId){deliveryDraft=deliveryQuote=null;deliveryServiceChoice='';}
+  deliveryRecord(name==='reserve'||(name==='poll'&&view==='delivery-result'));
+  if(name==='poll'){
+    sheet.scrollTop=oldTop;
+    if(oldFocus)Array.from(sheet.querySelectorAll('[data-action]')).find(b=>b.dataset.action===oldFocus)
+      ?.focus({preventScroll:true});
+  }
+}
+function resumeDelivery(){
+  if(!deliveryEnabled||!viewingDelivery()||document.hidden||busy)return;
+  if(['delivery-result','delivery-order'].includes(mode))deliveryRead('poll');
+  else if(['delivery-catalog','delivery-orders'].includes(mode))deliveryRead(mode.slice(9));
+}
+window.addEventListener('focus',resumeDelivery);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopDelivery();else resumeDelivery();});
+
+const wheelEnabled=deliveryEnabled||local&&location.search==='?shop=1&sponsor=1&links=1&wheel=1';
 const wheelApi='/daily/wheel';
 const wheelTrial='<p class="wheel-note">무상 시험표 · 실제 당첨 및 출시 확률과 무관해요.</p>';
 const wheelKinds={diamond:'무료 다이아',card:'시험 카드',stamp:'시험 스탬프'};
@@ -1185,6 +1539,7 @@ function render() {
     (linksEnabled?'<div class="link-menu">'+button('sponsor',icon('ticket')+' 무료 충전','secondary sponsor-link')+
       button('links',icon('gem')+' 오늘의 안내','link-launch')+'</div>':
       sponsorEnabled?button('sponsor',icon('ticket')+' 무료 충전 · 후원 쿠폰','secondary sponsor-link'):'')+
+    (deliveryEnabled?button('delivery',deliveryArt()+' 사은품 주문 · 배송 검수','delivery-launch'):'')+
     carousel()+
     (warning?`<p role="alert" class="warning" data-balanced="false">${warning} 다시 읽은 뒤 사용하세요.</p>`:'')+
     (lastNote?`<p role="status" class="ok">${lastNote}</p>`:'')+
@@ -1204,6 +1559,7 @@ function onAction(el) {
   const {action,value}=el.dataset;
   if(action==='retry'||action==='refresh'){load(data?rangeOf(data.period):null);return;}
   if(!data)return;
+  if(deliveryEnabled&&(action==='delivery'||viewingDelivery())){deliveryAction(action,value);return;}
   if(wheelEnabled&&(action==='wheel'||viewingWheel())){wheelAction(action);return;}
   if(linksEnabled&&action==='close'&&linked()){leaveLinks();return;}
   if(linksEnabled&&(action==='links'||action.startsWith('link-'))){linkAction(action,value);return;}
@@ -1236,11 +1592,12 @@ sheet.addEventListener('keydown',event=>{
   }
 });
 window.addEventListener('pagehide',()=>{
+  if(deliveryEnabled){resetDelivery();if(viewingDelivery())close();}
   if(wheelEnabled){resetWheel();if(viewingWheel())close();}
   if(linksEnabled){linkEpoch++;stopLinks();if(linked())close();}
   if(['G055','G062','G063'].includes(mode))close();
 });
-sheet.addEventListener('cancel',e=>{e.preventDefault();if(busy)return;if(wheelEnabled&&viewingWheel())leaveWheel();else if(linksEnabled&&linked())leaveLinks();else if(mode.startsWith('shop-'))shop('close');else{close();selected=null;}});
+sheet.addEventListener('cancel',e=>{e.preventDefault();if(busy)return;if(deliveryEnabled&&viewingDelivery())deliveryAction('close');else if(wheelEnabled&&viewingWheel())leaveWheel();else if(linksEnabled&&linked())leaveLinks();else if(mode.startsWith('shop-'))shop('close');else{close();selected=null;}});
 main.addEventListener('change',e=>{
   if(!data||busy||!['source','kind'].includes(e.target.id))return;
   source=$('#source').value;kind=$('#kind').value;$('#ledger').innerHTML=entries();

@@ -187,3 +187,46 @@ dialog[data-screen=G056] [data-action=wheel-spin] {font-size:16px}
 @media(prefers-reduced-motion:reduce){
   .wheel-art * {animation:none!important;transition:none!important}
 }
+
+/* G02-03 / T33 · static QA identity and original parcel icon. */
+.delivery-launch {background:#fff3d9;border-color:#ecc67c;color:#59461e}
+.delivery-icon {stroke:#564380;fill:none;stroke-linejoin:round;stroke-width:1.6;width:32px;height:32px}
+.delivery-tile {display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;text-align:left;align-items:center;
+  padding:12px;border-radius:15px;background:#f7f9ff}
+.delivery-tile .delivery-icon {width:48px;height:48px}
+.delivery-tile small,.delivery-tile b {display:block}
+.delivery-tile small {margin-top:4px;overflow-wrap:anywhere}
+.delivery-hero {display:flex;align-items:center;gap:12px;background:linear-gradient(130deg,#eee7ff,#e4f6fd);padding:10px 12px;border-radius:16px}
+.delivery-hero .delivery-icon {width:64px;height:64px}
+.delivery-hero b {font-size:17px}
+.delivery-note,.delivery-note p {font-size:13px}
+.delivery-summary {padding:12px 13px;background:#eaf1fe;border-radius:15px;gap:6px}
+.delivery-summary[data-status*=CANCEL] {background:#fff0dd}
+.delivery-summary[data-status=SHIP_REQUESTED] {background:#dff8ef}
+.delivery-summary .line {justify-content:space-between;font-weight:750}
+.delivery-summary small,.delivery-time {font-variant-numeric:tabular-nums}
+.delivery-time {font-size:13px;display:block}
+.delivery-addresses {display:grid;gap:7px}
+.delivery-addresses button {justify-content:space-between;gap:8px}
+.delivery-addresses button span {text-align:right;font-size:13px}
+.delivery-controls {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.delivery-controls button:only-child {grid-column:1/-1}
+.delivery-ref {display:block;font:12px/1.5 monospace;overflow-wrap:anywhere;color:#4a4c72}
+dialog[data-delivery=true] {overscroll-behavior:contain}
+dialog[data-delivery=true] .meta>div {align-items:start;gap:9px}
+dialog[data-delivery=true] .meta dd {min-width:0;overflow-wrap:anywhere}
+dialog[data-delivery=true]>.stack>.line:first-child {position:sticky;top:-1px;z-index:1;background:white;box-shadow:0 -18px white,0 4px white}
+@media(max-height:750px),(max-width:355px){
+  dialog[data-delivery=true] {padding:12px}
+  dialog[data-delivery=true]>.stack {gap:9px}
+  dialog[data-delivery=true] .meta {padding:10px}
+  .delivery-hero .delivery-icon {width:48px;height:48px}
+  .delivery-tile {padding:9px}
+}
+@media(max-height:740px),(max-width:355px){
+  dialog[data-delivery=true][data-screen=G050]>.stack {gap:7px}
+  dialog[data-delivery=true][data-screen=G050] .meta {padding:0}
+  dialog[data-delivery=true][data-screen=G050] .meta>div {padding-block:4px}
+  dialog[data-delivery=true][data-screen=G050] .meta dd {font-size:13px}
+  dialog[data-delivery=true][data-screen=G050] p {font-size:13px}
+}
