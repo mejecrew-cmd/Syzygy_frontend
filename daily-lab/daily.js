@@ -99,10 +99,24 @@ function lock(on) {
     document.querySelector('header').inert=on;
     sheet.inert=on;
 }
-async function request(body=null,route='/daily/garden') {
+// Everything below is document-local. A catalog, a meal id and an admission are distinct.
+let account=null, generation=0, checked=-1, unconfirmed=null, blocked=false;
+const gardenRoute='/daily/garden';
+function changed(){generation++;}
+function forget(){
+    changed();checked=-1;account=null;unconfirmed=null;state=null;agenda=null;
+    opened.clear();current='';owner='';selected=null;draft='';preview='';plot=1;page='garden';
+    chosenDay='';showDates=false;drag=null;lastFocus=null;
+    catalog.clear();material.clear();steps.clear();pictures=null;unavailable.clear();
+    clearTimeout(timer);$('#toast').textContent='';$('#sheet-body').textContent='';
+}
+async function readJson(body,route){
     if(!local)throw new Error('BLOCKED');
     const opt={mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error'};
     if(body)Object.assign(opt,{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    // A request belongs to the account that opened this document, even across cookie changes.
+    if (account && route.startsWith('/daily/')) opt.headers={...opt.headers,'X-Daily-Account':account.id};
+    if(hidden)opt.keepalive=true;
     const controller=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),12000);
     opt.signal=controller.signal;
@@ -110,42 +124,89 @@ async function request(body=null,route='/daily/garden') {
         const response=await fetch(route,opt);
         if(response.status===401||response.status===403)throw new Error('AUTH');
         let payload;
-        try { payload=await response.json(); }
-        catch { throw new Error(route==='/daily/garden'?'OFFLINE':'CATALOG'); }
-        if(!response.ok)throw new Error(payload?.error?.code ?? 'OFFLINE');
+        try{payload=await response.json();}catch{throw new Error('OFFLINE');}
+        if(!response.ok){
+            const code=payload?.error?.code;
+            if(code==='UNAUTHENTICATED'||code==='AUTH')throw new Error('AUTH');
+            // Only a structured client rejection proves that this write failed.
+            if(code&&[400,404,409,422].includes(response.status)){
+                const error=new Error(code);error.rejected=true;throw error;
+            }
+            throw new Error('OFFLINE');
+        }
         return payload;
-    } finally { clearTimeout(timeout); }
+    }finally{clearTimeout(timeout);}
 }
-function absorb(next,command) {
-    if(!next || !Number.isSafeInteger(next.revision) || !next.meal?.windows || !next.board || !next.plots) throw new Error('OFFLINE');
-    state=next;
-    const reply=state.mealResult;
-    if(command?.action==='mealEnter' && reply?.tabId){
-        current=reply.mealId;
-        opened.set(current,reply.tabId);
+async function verifyAccount(expected=account){
+    if(expected!==account)throw new Error('AUTH');
+    const at=generation;
+    let me;
+    try{me=await readJson(null,'/user/me');}
+    catch(e){throw e.message==='AUTH'?e:new Error('OFFLINE');}
+    const id=me?.user?._id;
+    if(account!==expected||typeof id!=='string'||!id.trim()||(expected&&id!==expected.id))throw new Error('AUTH');
+    if(at!==generation)throw new Error('OFFLINE');
+    if(!expected)account=Object.freeze({id});
+    checked=at;
+}
+// Ordinary commands use the current document generation. Recheck the server on a session
+// boundary, on delayed responses, and on both sides of an ambiguous replay.
+async function request(body=null,route=gardenRoute,replay=false){
+    if(!account||checked!==generation)await verifyAccount();
+    const expected=account, at=generation, started=performance.now();
+    let payload, rejection;
+    try{payload=await readJson(body,route);}
+    catch(e){
+        if(!e.rejected)throw e;
+        rejection=e;
+    }
+    if(expected!==account)throw new Error('AUTH');
+    if(replay||generation!==at||performance.now()-started>1500)await verifyAccount(expected);
+    if(rejection)throw rejection;
+    return payload;
+}
+function checkView(next){
+    if(!next||!Number.isSafeInteger(next.revision)||next.revision<0||next.revision<(state?.revision??0)||
+       !Array.isArray(next.meal?.windows)||!next.meal.windows.length||!Array.isArray(next.meal.boards)||!Array.isArray(next.meal.results)||
+       !Array.isArray(next.plots)||!Array.isArray(next.board))throw new Error('OFFLINE');
+}
+function absorb(next,entry=null){
+    checkView(next);
+    const command=entry?.cmd,reply=next.mealResult;
+    if(entry){
+        if(entry.session!==account||entry!==unconfirmed)throw new Error('AUTH');
+        if(next.revision<=command.revision)throw new Error('OFFLINE');
+        if(entry.mealId&&(reply?.mealId!==entry.mealId||reply.completed!==(command.action==='mealFinish')))throw new Error('OFFLINE');
+    }
+    if(command?.action==='mealEnter'){
+        if(typeof reply?.tabId!=='string'||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(reply.tabId)||
+           !next.meal.boards.some(b=>b.mealId===entry.mealId&&b.openTabs>0))throw new Error('OFFLINE');
+        current=reply.mealId;opened.set(current,reply.tabId);
+        delete reply.tabId;
         page='meal';owner='';
     }
+    if(reply?.tabId!==undefined)throw new Error('OFFLINE');
+    state=next;
     if(['mealLeave','mealFinish'].includes(command?.action)){
         opened.delete(command.mealId);
-        current='';
-        owner='';
+        current='';owner='';
     }
     for(const id of opened.keys()){
-        if(!state.meal.boards.some(b=>b.mealId===id))opened.delete(id);
+        if(!state.meal.boards.some(b=>b.mealId===id&&b.openTabs>0))opened.delete(id);
     }
     if(!opened.has(current))current='';
     const b=board();
     if(b&&!b.orders.some(o=>o.member===owner))owner=(b.orders.find(o=>!o.plated)??b.orders[0]).member;
-    if(command && command.action==='mealPlate' && b)owner=b.orders.find(o=>!o.plated)?.member ?? owner;
+    if(command?.action==='mealPlate'&&b)owner=b.orders.find(o=>!o.plated)?.member??owner;
     if(command?.action==='harvest'){
-        plot=state.plots.find(p=>p.pending&&p.plot===plot)?.plot ?? state.plots.find(p=>p.pending)?.plot ?? plot;
+        plot=state.plots.find(p=>p.pending&&p.plot===plot)?.plot??state.plots.find(p=>p.pending)?.plot??plot;
     }
-    if(command && ['select','place','draw'].includes(command.action))draft='';
-    if(command) selected=null;
-    else if(!cells()[selected])selected=null;
+    if(command&&['select','place','draw'].includes(command.action))draft='';
+    if(command||!cells()[selected])selected=null;
 }
-async function sync() {
-    // Never request even the local recipe catalogue before a successful account-scoped read.
+async function sync(){
+    if(unconfirmed)throw new Error('OFFLINE');
+    await verifyAccount();
     const fresh=await request();
     if(!catalog.size){
         const rows=await request(null,'/daily/garden/catalog');
@@ -156,85 +217,169 @@ async function sync() {
         }
     }
     await loadPictures();
+    if(checked!==generation)await verifyAccount();
     absorb(fresh);
     if(page==='day')await loadAgenda();
 }
-function fail(status) {
-    state=null; agenda=null; chosenDay=''; showDates=false; opened.clear(); current='';selected=null;
+function fail(status){
+    blocked=true;checked=-1;drag=null;
+    if(status==='AUTH'||status==='BLOCKED')forget();
     if(sheet.open)sheet.close();
-    app.removeAttribute('data-revision');
+    app.removeAttribute('data-revision');app.removeAttribute('data-screen');
     $('#count').textContent='';$('#revision').textContent='';
     $('[data-action=stock]').disabled=true;
-    app.innerHTML=`<section class="panel notice"><h2>연결을 확인해 주세요</h2><p>${esc(message[status]??message.OFFLINE)}</p>${local?button('refresh','다시 불러오기','','primary'):''}</section>`;
+    const detail=unconfirmed?'이전 요청을 먼저 확인할게요. 다른 동작은 잠시 기다려 주세요.':message[status]??message.OFFLINE;
+    app.innerHTML='<section class="panel notice"><h2>연결을 확인해 주세요</h2><p>'+esc(detail)+'</p>'+
+      (local?button('refresh','다시 불러오기','','primary'):'')+'</section>';
 }
-async function run(action='',args={}) {
-    if(busy || hidden)return;
-    const focus=document.activeElement?.dataset?.action, value=document.activeElement?.dataset?.value;
+async function submit(entry,replay=false){
+    if(!entry||entry!==unconfirmed||entry.session!==account)throw new Error('AUTH');
+    let next;
+    try{next=await request(entry.cmd,gardenRoute,replay);}
+    catch(e){
+        if(e.rejected&&entry===unconfirmed)unconfirmed=null;
+        throw e;
+    }
+    absorb(next,entry);
+    unconfirmed=null;
+    return true;
+}
+async function reconcile(onExit=false){
+    const entry=unconfirmed;
+    if(!entry||entry.session!==account)throw new Error('AUTH');
+    await verifyAccount(entry.session);
+    const fresh=await request();
+    // This check also covers a replay issued synchronously below, without a duplicate probe.
+    await verifyAccount(entry.session);
+    checkView(fresh);
+    const {cmd,mealId}=entry;
+    const changedRevision=fresh.revision>cmd.revision;
+    const hasBoard=fresh.meal.boards.some(b=>b.mealId===mealId&&b.openTabs>0);
+    const terminal=fresh.meal.results.some(r=>r.mealId===mealId);
+    const entering=cmd.action==='mealEnter';
+    const sameWindow=fresh.meal.windows.some(w=>w.mealId===mealId);
+    // GET may show someone else's tab. Only the original enter reply contains our tab.
+    // Do not start a different day's identically named slot or start a new meal on exit.
+    if(entering&&!terminal&&((changedRevision&&hasBoard)||(!onExit&&sameWindow)))return submit(entry,true);
+    if(!entering&&((cmd.action==='mealLeave'&&hasBoard)||(!onExit&&!changedRevision&&(!mealId||hasBoard))))
+        return submit(entry,true);
+    // Never rebase an uncertain supply/plate on another tab's newer account revision.
+    absorb(fresh);
+    selected=null;
+    unconfirmed=null;
+    return false;
+}
+async function run(action='',args={}){
+    if(busy||hidden||(action&&(!state||blocked||unconfirmed)))return;
+    const focus=document.activeElement?.dataset?.action,value=document.activeElement?.dataset?.value;
     lock(true);
     if(sheet.open)sheet.close();
-    const cmd=action?{action,...args,requestId:crypto.randomUUID(),revision:state.revision}:null;
     pending=(async()=>{
         try{
-            if(!cmd)await sync();
+            const target=unconfirmed?.mealId??args.mealId;
+            let committed=false;
+            if(unconfirmed){
+                action=unconfirmed.cmd.action;
+                committed=await reconcile();
+            }else if(!action)await sync();
             else{
-                let response;
-                try{response=await request(cmd);}
+                const cmd=Object.freeze({action,...args,requestId:crypto.randomUUID(),revision:state.revision});
+                const mealId=action==='mealEnter'?state.meal.windows.find(w=>w.slot===cmd.slot)?.mealId:cmd.mealId;
+                if(action==='mealEnter'&&(!mealId||opened.has(mealId)))throw new Error('MEAL_NOT_OPEN');
+                const entry=Object.freeze({cmd,mealId,session:account});
+                unconfirmed=entry;
+                try{committed=await submit(entry);}
                 catch(e){
-                    if(!['TypeError','AbortError'].includes(e.name)&&e.message!=='OFFLINE')throw e;
-                    response=await request(cmd); // Identical id and revision on ambiguous delivery.
+                    if(e.message==='AUTH'||e.rejected||!unconfirmed||hidden)throw e;
+                    // One bounded retry. If its reply is lost too, keep the frozen command
+                    // until a deliberate refresh in this document can reconcile it.
+                    committed=await reconcile();
                 }
-                absorb(response,cmd);
-                const text={activate:'재배를 시작했어요.',place:'멤버가 밭을 돌보고 있어요.',release:'멤버가 쉬러 갔어요.',
-                    select:gardenPlot().nextRecipe?'다음 생산 재료를 예약했어요.':'재배 재료를 정했어요.',
-                    harvest:'재료를 수확했어요. 수령하면 재료함에 담겨요.',claim:'재료함에 담았어요.',
-                    mealSwap:'교체한 주문과 재료함을 확인해 주세요.',mealLeave:'식탁에서 나왔어요.',mealPlate:'한 접시를 올렸어요.'}[action];
-                if(text&&!hidden)toast(text);
             }
             if(hidden)return;
-            render();
+            blocked=false;render();
+            if(!action)return;
+            if(!committed){
+                if(action==='mealFinish'&&state.meal.results.some(r=>r.mealId===target&&r.completed))completion(target);
+                else toast('서버에 저장된 최신 상태를 확인했어요.');
+                return;
+            }
+            const text={activate:'재배를 시작했어요.',place:'멤버가 밭을 돌보고 있어요.',release:'멤버가 쉬러 갔어요.',
+                select:gardenPlot().nextRecipe?'다음 생산 재료를 예약했어요.':'재배 재료를 정했어요.',
+                harvest:'재료를 수확했어요. 수령하면 재료함에 담겨요.',claim:'재료함에 담았어요.',
+                mealSwap:'교체한 주문과 재료함을 확인해 주세요.',mealLeave:'식탁에서 나왔어요.',mealPlate:'한 접시를 올렸어요.'}[action];
+            if(text)toast(text);
             if(action==='mealFinish'&&state.mealResult?.completed)completion(state.mealResult.mealId);
         }catch(e){
+            if(e.message==='AUTH'){fail('AUTH');return;}
             if(hidden)return;
-            if(e.message==='MEAL_NOT_OPEN'){opened.delete(current);current='';}
-            if(!cmd||e.message==='AUTH'){fail(e.message);return;}
-            try{await sync();render();toast(message[e.message]??message.OFFLINE);}
+            if(unconfirmed||!action){fail(e.message);return;}
+            if(e.message==='MEAL_NOT_OPEN'&&action!=='mealEnter'){opened.delete(current);current='';}
+            try{await sync();blocked=false;if(!hidden){render();toast(message[e.message]??message.OFFLINE);}}
             catch(reload){fail(reload.message);}
         }finally{
             lock(false);
-            if(!hidden&&focus&&!sheet.open) [...document.querySelectorAll('button[data-action]')].find(el=>el.dataset.action===focus&&el.dataset.value===value&&!el.disabled)?.focus({preventScroll:true});
+            if(!hidden&&focus&&!sheet.open)[...document.querySelectorAll('button[data-action]')].find(el=>el.dataset.action===focus&&el.dataset.value===value&&!el.disabled)?.focus({preventScroll:true});
         }
     })();
     return pending;
 }
-// A page navigation releases this document's meal admissions, never a different window's.
-// Serialize against the account revision, re-reading on conflicts. No tab IDs are persisted.
-async function leaveOnHide() {
+// Release only this document's admissions. Resolve any delivered enter first.
+// A definite revision conflict starts a new leave intent. Ambiguous writes keep identical bytes.
+async function leaveOnHide(){
     hidden=true;
     if(flight)flight();
-    if(busy)await pending;
-    if(!state)return;
-    let rev=state.revision;
-    const exits=[...opened.entries()];
-    opened.clear(); current='';owner='';selected=null;
-    for(const [mealId,tabId] of exits){
-        const requestId=crypto.randomUUID();
-        for(let i=0;i<3;i++){
-            try{
-                const result=await request({action:'mealLeave',mealId,tabId,revision:rev,requestId});
-                rev=result.revision;break;
-            }catch(e){
-                if(e.message==='GARDEN_RELOAD'){
-                    try{rev=(await request()).revision;}catch{break;}
-                }else if(!['TypeError','AbortError'].includes(e.name)&&e.message!=='OFFLINE')break;
+    try{
+        if(busy)await pending;
+        if(!account||!state)return;
+        if(unconfirmed){
+            try{await reconcile(true);}
+            catch(e){
+                if(e.message==='AUTH'||unconfirmed)return;
+                await verifyAccount();
+                absorb(await request());
             }
         }
+        let rev=state.revision;
+        for(const [mealId,tabId] of opened){
+            let cmd={action:'mealLeave',mealId,tabId,revision:rev,requestId:crypto.randomUUID()};
+            for(let i=0;i<3;i++){
+                try{
+                    const result=await request(cmd,gardenRoute,i>0);
+                    rev=result.revision;
+                    break;
+                }catch(e){
+                    if(e.message==='AUTH')return;
+                    if(!e.rejected)checked=-1;
+                    if(e.rejected){
+                        if(e.message!=='GARDEN_RELOAD')break;
+                        await verifyAccount();
+                        rev=(await request()).revision;
+                        cmd={...cmd,revision:rev,requestId:crypto.randomUUID()};
+                    }
+                }
+            }
+        }
+    }catch{ /* Browser shutdown is best-effort. Never restore admission keys in a later document. */ }
+    finally{
+        forget();blocked=true;
+        // A back/forward-cache restore must never expose this account's previous DOM.
+        app.textContent='';app.removeAttribute('data-revision');app.removeAttribute('data-screen');
+        $('#count').textContent='';$('#revision').textContent='';
+        $('[data-action=stock]').disabled=true;
     }
 }
-window.addEventListener('pagehide',()=>{closing=leaveOnHide();});
+window.addEventListener('pagehide',()=>{if(!hidden)closing=leaveOnHide();});
 window.addEventListener('pageshow',async e=>{
-    if(e.persisted){await closing;hidden=false; if(sheet.open)sheet.close(); await run();}
+    if(e.persisted){await closing;hidden=false;if(sheet.open)sheet.close();await run();}
 });
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!hidden&&!sheet.open&&!busy&&state)run();});
+for(const event of ['online','offline','blur','focus','storage'])window.addEventListener(event,changed);
+document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden){
+        changed();
+        if(!hidden&&!sheet.open&&!busy&&state&&!blocked)run();
+    }
+});
 function order() {return board()?.orders.find(o=>o.member===owner);}
 function mealAction(action,args={}){
     if(!board()||!opened.has(current))return toast(message.MEAL_NOT_OPEN);
@@ -577,7 +722,7 @@ function wakeGame(view,id){
     if(document.hidden||hidden)exit();
 }
 async function doDay(route,commands){
-    if(busy||hidden||!agenda||!commands.length||commands.includes(undefined))return;
+    if(busy||hidden||blocked||unconfirmed||!agenda||!commands.length||commands.includes(undefined))return;
     lock(true);
     const cmd=commands[0];
     pending=(async()=>{
@@ -603,8 +748,8 @@ async function doDay(route,commands){
         }catch(e){fail(e.message);}
         finally{
             lock(false);
-            if(state&&cmd.action==='start'&&hidden&&agenda?.wake?.pending?.requestId===cmd.requestId)request({action:'leave',day:cmd.day,attemptId:agenda.wake.pending.attemptId},'/daily/wake').catch(()=>{});
-            if(state&&!hidden&&cmd.action==='start'&&agenda?.wake?.pending?.requestId===cmd.requestId)wakeGame(agenda.wake,cmd.requestId);
+            if(!blocked&&state&&cmd.action==='start'&&hidden&&agenda?.wake?.pending?.requestId===cmd.requestId)request({action:'leave',day:cmd.day,attemptId:agenda.wake.pending.attemptId},'/daily/wake').catch(()=>{});
+            if(!blocked&&state&&!hidden&&cmd.action==='start'&&agenda?.wake?.pending?.requestId===cmd.requestId)wakeGame(agenda.wake,cmd.requestId);
         }
     })();
     return pending;
@@ -654,7 +799,7 @@ async function checkLeave(){
     // A tab can stay open without input across cutoff. Confirm against the server before closing it.
     const id=current;
     await run();
-    if(hidden||!state||!id||id!==current||!board())return;
+    if(hidden||blocked||unconfirmed||!state||!id||id!==current||!board())return;
     if(board().afterCutoff)return popup('식탁에서 나갈까요?',`<p>지금 나가면 이번 식사 준비에 다시 들어올 수 없어요.</p><div class="actions">${button('dismiss','계속 준비하기','','primary')}${button('leaveYes','나가기')}</div>`);
     return mealAction('mealLeave');
 }
@@ -664,7 +809,7 @@ function act(el) {
     if(flight&&a!=='dismiss')return;
     if(a==='refresh')return run();
     if(a==='dismiss')return sheet.close();
-    if(!state)return;
+    if(!state||blocked||unconfirmed)return;
     const p=gardenPlot();
     switch(a) {
     case 'tab':
@@ -733,7 +878,7 @@ document.addEventListener('click',e=>{
 let drag=null, clickedAfterDrag=false;
 app.addEventListener('pointerdown',e=>{
     const el=e.target.closest('.cell.filled');
-    if(!el || busy || e.button!==0 || !e.isPrimary)return;
+    if(!el || busy || blocked || unconfirmed || hidden || e.button!==0 || !e.isPrimary)return;
     drag={el,id:e.pointerId,i:Number(el.dataset.value),x:e.clientX,y:e.clientY,moved:false};
     el.setPointerCapture(e.pointerId);
 });
@@ -754,7 +899,7 @@ function endPointer(e){
     clickedAfterDrag=true;
     setTimeout(()=>{clickedAfterDrag=false;},300);
     const target=document.elementFromPoint(e.clientX,e.clientY)?.closest('.cell');
-    if(target&&!busy)mergeMove(src.i,Number(target.dataset.value));
+    if(target&&!busy&&!blocked&&!hidden&&!unconfirmed)mergeMove(src.i,Number(target.dataset.value));
 }
 app.addEventListener('pointerup',endPointer);
 app.addEventListener('pointercancel',endPointer);
