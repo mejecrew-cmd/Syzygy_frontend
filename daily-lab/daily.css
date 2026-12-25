@@ -200,3 +200,12 @@ dialog::backdrop{background:#23334b77}
 .missingFood{font-size:.68rem;max-width:72px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .cell .missingFood{max-width:95%}
 @media(max-width:365px){.feature .foodTile{width:58px;height:58px}.pick .foodTile{width:35px;height:35px}}
+
+/* One body, one tail. Keep the next action still while a line fades out. */
+.speech-well{pointer-events:none;display:grid;min-block-size:4.9rem;gap:3px;align-content:start}
+.speech-well>small{justify-self:end;color:var(--quiet);font-size:.69rem}
+#helper-speech{position:relative;border:2px solid var(--ink);border-radius:16px;background:#fff3cc;
+    padding:.48rem .72rem;line-height:1.36;font-size:.9rem;overflow-wrap:anywhere;box-shadow:0 3px 0 #e9dcc2}
+#helper-speech::before{content:"";position:absolute;left:var(--tip);top:-8px;transform:translateX(-50%) rotate(45deg);
+    width:12px;height:12px;background:inherit;border:solid var(--ink);border-width:2px 0 0 2px}
+#helper-speech strong{font-size:.84rem;margin-inline-end:.65em;color:#6b4720}

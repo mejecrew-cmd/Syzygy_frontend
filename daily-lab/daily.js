@@ -50,6 +50,53 @@ async function loadPictures(){
     }
 }
 const who = m => members[m] || m;
+// A067 / C095. Copy is unpublished and available only in the local speech review.
+const speechMode=local && new URLSearchParams(location.search).get('speech')==='review';
+const speechLang=['en','ja'].find(k=>k===new URLSearchParams(location.search).get('lang'))||'ko';
+const speechTurns=new Map();
+let speech=null,speechTimer=0,speechEpoch=0;
+async function loadSpeech(){
+    try{
+        const r=await fetch('./speech.json',{signal:AbortSignal.timeout(4000),cache:'no-store',mode:'same-origin',redirect:'error'});
+        const v=await r.json();
+        if(!r.ok||v?.version!=='QA_SPEECH_V1')return;
+        for(const key of Object.keys(members)){
+            const lines=v.members[key][speechLang];
+            if(!Array.isArray(lines)||lines.length!==3||lines.some(x=>typeof x!=='string'||!x.trim()))return;
+        }
+        if(typeof v.common[speechLang]==='string'&&v.common[speechLang].trim())speech=v;
+    }catch{/* Optional trial copy must not block access to the board. */}
+}
+function dismissSpeech(){
+    ++speechEpoch;
+    clearTimeout(speechTimer);speechTimer=0;
+    const node=$('#helper-speech');
+    if(node){node.hidden=true;node.replaceChildren();delete node.dataset.speaker;}
+}
+function speak(){
+    dismissSpeech();
+    if(!speech||!garden()||!state||hidden||document.hidden||!document.hasFocus()||sheet.open||blocked||unconfirmed)return;
+    const p=gardenPlot(),node=$('#helper-speech');
+    if(!p?.helper||p.helper!==p.member||!node)return;
+    const key=p.helper,source=app.querySelector('[data-action="plot"][aria-pressed="true"]');
+    if(!source||Number(source.dataset.value)!==p.plot)return;
+    const win=state.meal.windows.find(w=>w.closesAt>state.serverTime&&!w.completed);
+    const targeted=win?.recipes?.includes(p.nextRecipe||p.recipe)&&catalog.get(p.nextRecipe||p.recipe)?.member===key;
+    const turn=speechTurns.get(key)||0;
+    const line=targeted?speech.members[key][speechLang][turn]:speech.common[speechLang];
+    if(targeted)speechTurns.set(key,(turn+1)%3);
+    const row=source.parentElement.getBoundingClientRect(),actor=source.getBoundingClientRect();
+    node.style.setProperty('--tip',100*(actor.left+actor.width/2-row.left)/row.width+'%');
+    node.dataset.speaker=key;
+    const name=document.createElement('strong'),words=document.createElement('span');
+    name.textContent=who(key);words.lang=speechLang;words.textContent=line;
+    node.replaceChildren(name,words);node.hidden=false;
+    const epoch=speechEpoch;
+    speechTimer=setTimeout(()=>{if(epoch===speechEpoch)dismissSpeech();},3600);
+}
+for(const ev of ['pagehide','blur'])window.addEventListener(ev,dismissSpeech);
+document.addEventListener('visibilitychange',dismissSpeech);
+
 const total = store => Object.values(store ?? {}).reduce((n,v)=>n+v,0);
 const food = id => catalog.get(id)?.name ?? id;
 const mat = id => material.has(id) ? food(material.get(id).id)+' 재료' : id;
@@ -90,11 +137,13 @@ function toast(text) {
     timer=setTimeout(()=>$('#toast').textContent='',4100);
 }
 function popup(title,html) {
+    dismissSpeech();
     lastFocus=document.activeElement;
     $('#sheet-body').innerHTML=`<div class="row"><h2 id="sheet-title">${esc(title)}</h2>${button('dismiss','닫기')}</div>${html}`;
     if(!sheet.open)sheet.showModal();
 }
 function lock(on) {
+    if(on)dismissSpeech();
     busy=on;
     app.setAttribute('aria-busy',String(on));
     app.inert=on;
@@ -106,6 +155,7 @@ let account=null, generation=0, checked=-1, unconfirmed=null, blocked=false;
 const gardenRoute='/daily/garden';
 function changed(){generation++;}
 function forget(){
+    dismissSpeech();speechTurns.clear();
     cancelAgendaTimer();
     changed();checked=-1;account=null;unconfirmed=null;state=null;agenda=null;
     opened.clear();current='';owner='';selected=null;draft='';preview='';plot=1;page='garden';
@@ -279,6 +329,7 @@ async function reconcile(onExit=false){
 }
 async function run(action='',args={},automatic=false){
     if(busy||hidden||(action&&(!state||blocked||unconfirmed)))return;
+    const requestGeneration=generation;
     const restore=automatic?keepAgendaPosition():null;
     const focus=document.activeElement?.dataset?.action,value=document.activeElement?.dataset?.value;
     lock(true);
@@ -322,6 +373,7 @@ async function run(action='',args={},automatic=false){
                 harvest:'재료를 수확했어요. 수령하면 재료함에 담겨요.',claim:'재료함에 담았어요.',
                 mealSwap:'교체한 주문과 재료함을 확인해 주세요.',mealLeave:'식탁에서 나왔어요.',mealPlate:'한 접시를 올렸어요.'}[action];
             if(text)toast(text);
+            if(action==='place'&&requestGeneration===generation)speak();
             if(action==='mealFinish'&&state.mealResult?.completed)completion(state.mealResult.mealId);
         }catch(e){
             if(e.message==='AUTH'){fail('AUTH');return;}
@@ -526,6 +578,7 @@ function gardenPanel() {
     <section class="panel work">
     <div class="row"><h2>멤버의 밭</h2><small>${unlocked.length}곳 열림 · ${state.plots.length-unlocked.length}곳 잠김</small></div>
     <div class="choices">${plots}</div>
+    ${speechMode?'<div class="speech-well" role="status" aria-atomic="true"><div id="helper-speech" hidden></div><small>대사 시안 · 미승인</small></div>':''}
     <div class="feature ${esc(p.member)}">
       ${tile(catalog.get(p.recipe)?.steps[0],icon('sprout'))}<div><small>${p.plot}번 밭 · ${esc(who(p.member))}${p.helper?'와 함께':''}</small><h3>${esc(stageName(catalog.get(p.recipe)?.steps[0])??food(p.recipe)+' 재료')}</h3>
       <p>${esc(text)}</p></div>
@@ -859,6 +912,7 @@ async function doDay(route,commands){
     return pending;
 }
 function render(){
+    dismissSpeech();
     if(page!=='day')cancelAgendaTimer();
     if(!state)return;
     $('#count').textContent=total(state.stock)+total(state.meal.carry);
@@ -934,7 +988,7 @@ function act(el) {
         chosenDay=v;render();app.querySelector('.dates button[aria-pressed=true]')?.focus({preventScroll:true});break;
     case 'pay':return doDay('rewards',[claimList()[Number(v)]]);
     case 'payAll':return doDay('rewards',claimList());
-    case 'plot':plotAt(v);break;
+    case 'plot':plotAt(v);speak();break;
     case 'preview':preview=v;plotAt(plot);break;
     case 'target':draft=v;render();$('#recipe').focus();break;
     case 'source':
@@ -1015,5 +1069,6 @@ app.addEventListener('pointerup',endPointer);
 app.addEventListener('pointercancel',endPointer);
 app.addEventListener('click',e=>{if(clickedAfterDrag){clickedAfterDrag=false;e.preventDefault();e.stopPropagation();}},true);
 sheet.addEventListener('close',()=>lastFocus?.focus?.({preventScroll:true}));
-if(local)run();else{fail('BLOCKED');lock(false);}
+if(speechMode)loadSpeech().then(()=>run());
+else if(local)run();else{fail('BLOCKED');lock(false);}
 })();

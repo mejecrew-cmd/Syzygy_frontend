@@ -1,0 +1,95 @@
+{
+  "version": "QA_SPEECH_V1",
+  "members": {
+    "DOLBO": {
+      "ko": [
+        "삽은 내가 들게!",
+        "흙이 폭신폭신해.",
+        "천천히, 나랑 같이!"
+      ],
+      "en": [
+        "I’ve got the shovel!",
+        "The soil feels so soft.",
+        "One step at a time!"
+      ],
+      "ja": [
+        "シャベルは任せて！",
+        "土がふかふかだね。",
+        "一緒にゆっくりね！"
+      ]
+    },
+    "SEYO": {
+      "ko": [
+        "쉿, 잎사귀 소리 들어 봐.",
+        "바람이 딱 좋아.",
+        "여기 잠깐 앉을까?"
+      ],
+      "en": [
+        "Shh, hear the leaves?",
+        "What a lovely breeze.",
+        "Shall we sit a while?"
+      ],
+      "ja": [
+        "しっ、葉っぱの音だよ。",
+        "いい風だね。",
+        "少し座ろっか？"
+      ]
+    },
+    "KONO": {
+      "ko": [
+        "하나, 둘! 발맞춰 볼까?",
+        "콧노래가 절로 나와!",
+        "톡톡, 흙도 박자를 타."
+      ],
+      "en": [
+        "One, two! Step with me!",
+        "I can’t help humming!",
+        "Tap, tap. Feel the beat?"
+      ],
+      "ja": [
+        "いち、に！ 足を合わせて！",
+        "鼻歌が出ちゃう！",
+        "トントン、土も踊るよ。"
+      ]
+    },
+    "KIKY": {
+      "ko": [
+        "장화에 흙 점이 콕!",
+        "내 발자국 찾았어?",
+        "지렁이도 산책 중이네!"
+      ],
+      "en": [
+        "Mud spots on my boots!",
+        "See my footprints?",
+        "A worm out for a stroll!"
+      ],
+      "ja": [
+        "長靴に泥がぽつん！",
+        "足あと、見つけた？",
+        "ミミズもお散歩中！"
+      ]
+    },
+    "AII": {
+      "ko": [
+        "햇살이 반짝!",
+        "이슬 한 방울이 별 같아.",
+        "구름이 하트 모양이야!"
+      ],
+      "en": [
+        "A little flash of sun!",
+        "That dewdrop’s a star.",
+        "A heart-shaped cloud!"
+      ],
+      "ja": [
+        "日差しがきらっ！",
+        "しずくがお星さまみたい。",
+        "ハートの雲だよ！"
+      ]
+    }
+  },
+  "common": {
+    "ko": "같이 돌보자!",
+    "en": "Let’s tend it together!",
+    "ja": "一緒にお世話しよう！"
+  }
+}
