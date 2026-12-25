@@ -484,6 +484,15 @@ function currentMenu(p){
     ${button('select',p.active||p.charge?'다음 재배 예약':'재료 선택','','',!p.pending)}
     </div>${goal?`<div class="row menu"><span>${times[win.slot]} 주문 · <strong>${esc(goal.name)}</strong></span>${button('target','주문에 맞추기',goal.id,'link',!p.pending)}</div>`:''}`;
 }
+function harvestBoxPanel() {
+    const b=state.harvestBoxes;
+    if(!b||!Number.isSafeInteger(b.required)||b.required<=0||
+        !Number.isSafeInteger(state.harvested)||state.harvested<0||
+        b.earned!==Math.floor(state.harvested/b.required)||b.carried!==state.harvested%b.required)return '';
+    return `<div class="lesson" data-harvest-boxes role="status"><b>누적 콩방울 상자 ${b.earned}개</b>
+      <span>다음 상자까지 ${b.required-b.carried}개 · ${b.carried}/${b.required}</span>
+      <small>무료 수확물을 재료함에 담으면 쌓여요. 상자 열기는 준비 중이에요.</small></div>`;
+}
 function gardenPanel() {
     const p=gardenPlot(), unlocked=state.plots.filter(p=>p.member);
     const plots=unlocked.map(x=>button('plot',`${member(x.member)}<b>${esc(who(x.member))}</b><small>${x.pending?'수령 대기':x.charge||x.available?'꺼내기':x.active?'재배 중':'준비'}</small>`,x.plot,'choice',true,`aria-pressed="${p.plot===x.plot}"`)).join('');
@@ -500,6 +509,7 @@ function gardenPanel() {
       <p>${esc(text)}</p></div>
     </div>
     ${pendingClaim}
+    ${harvestBoxPanel()}
     <div class="actions">
     ${p.active?button('draw','조각 꺼내기','','primary',draw&&!p.pending&&state.board.includes(null)):
               button('activate','재배 시작','','primary',!p.pending)}
