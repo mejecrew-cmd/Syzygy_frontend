@@ -498,9 +498,10 @@ function harvestBoxPanel() {
     const controls=valid&&status.enabled===true?
         `<small>시험용 상자 · 남은 수량 ${status.remaining}개</small>
          ${status.remaining?button('openHarvestBox','상자 1개 열기',status.opened+1,'primary'):''}`:
-        '<small>무료 수확물을 재료함에 담으면 쌓여요. 상자 열기는 준비 중이에요.</small>';
+        '<small>무료 수확물을 받을 때 적립돼요. 개봉은 준비 중이에요.</small>';
     return `<div class="lesson" data-harvest-boxes role="status"><b>누적 콩방울 상자 ${b.earned}개</b>
       <span>다음 상자까지 ${b.required-b.carried}개 · ${b.carried}/${b.required}</span>
+      <progress value="${b.carried}" max="${b.required}" aria-label="다음 상자에 적립한 콩방울"></progress>
       ${result}${controls}</div>`;
 }
 function gardenPanel() {

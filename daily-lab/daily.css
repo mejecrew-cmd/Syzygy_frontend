@@ -163,6 +163,12 @@ dialog::backdrop{background:#23334b77}
 .phase>div{margin-right:auto}
 .day small,.phase strong{display:block}
 .day .tag{white-space:nowrap}
+[data-harvest-boxes]{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;overflow-wrap:anywhere}
+[data-harvest-boxes] b{margin:0;font-size:.91rem}
+[data-harvest-boxes] small{font-size:inherit;color:#495476}
+[data-harvest-boxes] progress{display:block;inline-size:100%;height:12px;accent-color:#6553ac}
+[data-harvest-boxes] button{margin:3px 0 2px;min-height:44px}
+[data-box-result]{padding-top:5px;border-top:1px solid #cec9ee;font-weight:bold}
 .day progress{width:100%;accent-color:#327961;height:1.2rem}
 .doors{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
 .doors button{flex-direction:column;padding-inline:.23rem}
