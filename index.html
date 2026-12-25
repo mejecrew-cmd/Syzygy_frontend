@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
@@ -8,9 +8,49 @@
 </head>
 <body>
   <main id="unity-container">
-    <canvas id="unity-canvas" tabindex="-1" aria-label="HRR"></canvas>
-    <progress id="loading" max="1" value="0" aria-label="게임 로딩"></progress>
-    <div id="messages" role="alert"></div>
+    <canvas inert id="unity-canvas" tabindex="-1" aria-label="HRR"></canvas>
+    <!-- A110/A111: WebGL bootstrap -->
+    <section id="boot" data-state="loading" aria-labelledby="boot-title">
+      <div class="boot-content">
+        <div class="boot-brand">UNIZ <span>WORLD</span></div>
+        <svg class="boot-door" viewBox="0 0 300 200" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="dawn" x2="0" y2="1">
+              <stop stop-color="#9389eb"/><stop offset=".63" stop-color="#ffbbbc"/>
+              <stop offset="1" stop-color="#fff1b7"/>
+            </linearGradient>
+            <path id="spark" d="M0-14Q1-2 11 0Q1 2 0 14Q-1 2-11 0Q-1-2 0-14" fill="#ffe1a0"/>
+          </defs>
+          <ellipse cx="150" cy="168" rx="103" ry="9" fill="#bdabff" opacity=".14"/>
+          <ellipse cx="150" cy="168" rx="77" ry="5" fill="#ffe1a0" opacity=".32"/>
+          <ellipse cx="150" cy="104" rx="144" ry="40" transform="rotate(-16 150 104)" stroke="#d5c8ff" opacity=".45"/>
+          <path d="M94 167V83a56 56 0 0 1 112 0v84" stroke="#ffdeb1" stroke-width="2"/>
+          <path d="M102 167V83a48 48 0 0 1 96 0v84Z" fill="url(#dawn)"/>
+          <path d="M104 167V84q1-26 25-38l23 12v93z" fill="#53468a" stroke="#ffebc3" stroke-width="2"/>
+          <circle cx="142" cy="108" r="3.5" fill="#ffe1a0"/>
+          <path d="M138 168h51l34 20H82Z" fill="#ffedbd" opacity=".32"/>
+          <use href="#spark" x="172" y="86"/><use href="#spark" x="71" y="70"/>
+          <use href="#spark" transform="translate(230 132) scale(.7)"/>
+          <use href="#spark" transform="translate(220 33) scale(.45)"/>
+          <use href="#spark" transform="translate(38 128) scale(.5)"/>
+          <circle cx="272" cy="52" r="5" fill="#ffc1bc"/>
+          <circle cx="60" cy="155" r="3" fill="#ddd2ff"/>
+        </svg>
+        <div role="status" aria-atomic="true"><h1 id="boot-title">Preparing the game…</h1></div>
+        <div id="boot-meter">
+          <progress id="loading" max="1" value="0" aria-labelledby="boot-title"></progress>
+          <span id="boot-percent" aria-hidden="true">0%</span>
+        </div>
+        <p id="boot-error" role="alert"></p>
+        <div class="boot-actions">
+          <button id="boot-retry" type="button" hidden></button>
+          <button id="boot-close" type="button" hidden></button>
+        </div>
+        <button id="boot-language" type="button" lang="ko">한국어</button>
+      </div>
+    </section>
+    <div id="messages" role="status"></div>
+    <!-- /WebGL bootstrap -->
   </main>
   <div id="controls">
     <button id="fullscreen" hidden aria-label="전체 화면 전환" title="전체 화면 전환">
@@ -20,32 +60,168 @@
     </button>
   </div>
   <script>
+    // A110/A111: only the pre-login WebGL shell owns these states.
     const canvas = document.getElementById('unity-canvas');
-    const loading = document.getElementById('loading');
     const fullscreen = document.getElementById('fullscreen');
+    const boot = document.getElementById('boot');
+    const retry = document.getElementById('boot-retry');
+    const closeError = document.getElementById('boot-close');
+    const language = document.getElementById('boot-language');
+    const loading = document.getElementById('loading');
+    const messages = document.getElementById('messages');
+    const strings = {
+      en: {
+        shell: 'Preparing the game…', files: 'Loading game files…', start: 'Starting the game…',
+        failed: 'Unable to load the game', network: 'Check your connection and try again.',
+        launch: 'The game couldn’t start. Try loading it again.',
+        idle: 'Ready to try again?', enter: 'Load game', retry: 'Try again', close: 'Close',
+        slow: 'Taking longer than usual. You can wait or try again.', reload: 'Reloading…',
+        warning: 'Some content may be unavailable.', fullscreen: 'Toggle full screen',
+        screenError: 'Couldn’t switch screen mode.', runtime: 'The game encountered an error.'
+      },
+      ko: {
+        shell: '게임 준비 중…', files: '게임 파일 불러오는 중…', start: '게임 시작 중…',
+        failed: '게임을 불러오지 못했어요', network: '인터넷 연결을 확인하고 다시 시도해 주세요.',
+        launch: '게임을 시작할 수 없어요. 다시 불러와 주세요.',
+        idle: '다시 시작할까요?', enter: '게임 불러오기', retry: '다시 시도', close: '닫기',
+        slow: '평소보다 오래 걸려요. 기다리거나 다시 시도할 수 있어요.', reload: '다시 불러오는 중…',
+        warning: '일부 내용이 표시되지 않을 수 있어요.', fullscreen: '전체 화면 전환',
+        screenError: '화면 모드를 바꾸지 못했어요.', runtime: '게임 실행 중 문제가 생겼어요.'
+      }
+    };
+    const languageKey = 'uniz-entrance-language';
+    let locale = /^ko(?:-|$)/i.test(navigator.language) ? 'ko' : 'en';
+    try {
+      const saved = localStorage.getItem(languageKey);
+      if (saved === 'en' || saved === 'ko') locale = saved;
+    } catch { /* Browser storage can be disabled. */ }
+
+    let state = 'loading';
+    let stage = 'shell';
+    let detail = '';
+    let notice = '';
+    let stallTimer, noticeTimer;
+
+    function render() {
+      const text = strings[locale];
+      document.documentElement.lang = locale;
+      boot.dataset.state = state;
+      language.lang = locale === 'en' ? 'ko' : 'en';
+      language.textContent = locale === 'en' ? '한국어' : 'English';
+      fullscreen.title = text.fullscreen;
+      fullscreen.setAttribute('aria-label', text.fullscreen);
+      document.getElementById('boot-title').textContent = text[stage];
+      document.getElementById('boot-error').textContent = text[detail] || '';
+      document.getElementById('boot-meter').hidden = state !== 'loading';
+      messages.textContent = text[notice] || '';
+      retry.hidden = !(state === 'failed' || state === 'idle' || detail === 'slow');
+      retry.textContent = state === 'idle' ? text.enter : text.retry;
+      closeError.hidden = state !== 'failed';
+      closeError.textContent = text.close;
+    }
+
+    language.onclick = () => {
+      locale = language.lang;
+      try { localStorage.setItem(languageKey, locale); } catch { /* Use for this page. */ }
+      render();
+    };
+
+    // Offer a manual restart on a stall. A slow download may still succeed.
+    function watchProgress() {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        if (state !== 'loading') return;
+        detail = 'slow';
+        render();
+      }, 90000);
+    }
+
+    function progress(value) {
+      if (state !== 'loading' || !Number.isFinite(value)) return;
+      const next = Math.min(0.99, value);
+      if (next <= loading.value) return;
+      loading.value = next;
+      document.getElementById('boot-percent').textContent = Math.round(next * 100) + '%';
+      const step = next >= 0.9 ? 'start' : 'files';
+      if (stage !== step || detail) {
+        stage = step;
+        detail = '';
+        render();
+      }
+      watchProgress();
+    }
+
+    function fail(reason) {
+      if (state !== 'loading') return;
+      clearTimeout(stallTimer);
+      clearTimeout(noticeTimer);
+      notice = '';
+      state = 'failed';
+      stage = 'failed';
+      detail = reason;
+      render();
+      retry.focus();
+    }
+
+    closeError.onclick = () => {
+      if (state !== 'failed') return;
+      state = 'idle';
+      stage = 'idle';
+      detail = '';
+      render();
+      retry.focus();
+    };
+    boot.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && state === 'failed') closeError.click();
+    });
+    retry.onclick = () => {
+      if (retry.hidden || retry.disabled) return;
+      // A fresh document avoids overlapping Unity runtimes and cached callbacks.
+      state = 'reloading';
+      stage = 'reload';
+      detail = '';
+      clearTimeout(stallTimer);
+      retry.disabled = closeError.disabled = language.disabled = true;
+      render();
+      location.reload();
+    };
+
+    function showNotice(key) {
+      if (state !== 'loading' && state !== 'ready') return;
+      clearTimeout(noticeTimer);
+      notice = key;
+      messages.textContent = strings[locale][notice];
+      noticeTimer = setTimeout(() => { notice = ''; messages.textContent = ''; }, 5000);
+    }
+
+    function showBanner(_message, type) {
+      // Browser exceptions and Unity messages can contain URLs or user data.
+      if (type === 'error' && state === 'loading') fail('launch');
+      else if (type === 'error') showNotice('runtime');
+      else if (type === 'warning') showNotice('warning');
+    }
+
     // Keep the side margins when switching to fullscreen.
     fullscreen.hidden = !document.fullscreenEnabled;
     fullscreen.onclick = async () => {
       try {
         if (document.fullscreenElement) await document.exitFullscreen();
         else await document.documentElement.requestFullscreen();
-      } catch (error) {
-        showBanner(error.message, 'warning');
+      } catch {
+        showNotice('screenError');
       }
     };
-
-    function showBanner(message, type) {
-      const banner = document.createElement('div');
-      banner.textContent = message;
-      document.getElementById('messages').append(banner);
-      if (type === 'error') loading.hidden = true;
-      else setTimeout(() => banner.remove(), 5000);
-    }
-
+    render();
+    watchProgress();
+    // /WebGL shell
     const loader = document.createElement('script');
     loader.src = 'Build/Syzygy_frontend.loader.js';
-    loader.onerror = () => showBanner('게임을 불러올 수 없습니다. 페이지를 새로고침해 주세요.', 'error');
+    loader.onerror = () => fail('network');
     loader.onload = async () => {
+      if (state !== 'loading' || stage !== 'shell') return;
+      stage = 'files';
+      render();
+      watchProgress();
       try {
         const instance = await createUnityInstance(canvas, {
           arguments: [],
@@ -58,10 +234,18 @@
           productVersion: "1.0",
           matchWebGLToCanvasSize: true,
           showBanner
-        }, value => loading.value = value);
-        loading.hidden = true;
+        }, progress);
+        if (state !== 'loading') {
+          await instance.Quit?.();
+          return;
+        }
+        clearTimeout(stallTimer);
+        state = 'ready';
+        boot.hidden = true;
+        canvas.inert = false;
+        canvas.focus({ preventScroll: true });
       } catch (error) {
-        showBanner(String(error), 'error');
+        fail('launch');
       }
     };
     document.head.append(loader);

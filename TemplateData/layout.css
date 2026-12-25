@@ -25,27 +25,110 @@ body {
   touch-action: none;
 }
 
-#loading {
+/* A110/A111: local, self-contained artwork remains available on network failure. */
+#boot {
   position: absolute;
-  top: 50%;
-  left: 20%;
-  width: 60%;
-  height: 6px;
-  accent-color: white;
+  inset: 0;
+  overflow: auto;
+  display: flex;
+  padding: 16px;
+  box-sizing: border-box;
+  color: #fff9ef;
+  background:
+    radial-gradient(ellipse at 50% 45%, #65519980, transparent 56%),
+    radial-gradient(ellipse at 50% 125%, #bd788860, transparent 54%),
+    #18173f;
+  font: 1rem/1.5 ui-rounded, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  text-align: center;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
-
+#boot[hidden], #boot [hidden] { display: none; }
+.boot-content { margin: auto; width: min(100%, 22rem); }
+.boot-brand { font-weight: 900; letter-spacing: .14em; }
+.boot-brand span { font-weight: 500; }
+.boot-door {
+  width: 100%;
+  height: clamp(95px, 27vh, 230px);
+  margin-block: 1rem;
+  filter: drop-shadow(0 5px 18px #ffa27730);
+}
+#boot-title {
+  font-size: clamp(1.25rem, 4vw, 1.5rem);
+  margin: 0;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+#boot-meter {
+  margin: 1rem auto;
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  color: #ffe1a0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#boot-percent { min-width: 4ch; text-align: right; }
+#loading {
+  flex: 1;
+  min-width: 0;
+  height: 10px;
+  border: none;
+  border-radius: 10px;
+  overflow: hidden;
+  appearance: none;
+  background: #756999;
+}
+#loading::-webkit-progress-bar { background: #756999; }
+#loading::-webkit-progress-value { background: #ffe1a0; border-radius: 10px; }
+#loading::-moz-progress-bar { background: #ffe1a0; border-radius: 10px; }
+#boot-error { color: #ece7fa; margin: .75rem 0 1.25rem; text-wrap: balance; }
+#boot-error:empty { margin: 0; }
+.boot-actions { display: grid; gap: .75rem; }
+#boot button {
+  min-width: 48px;
+  min-height: 48px;
+  padding: .65rem 1.25rem;
+  border-radius: 2rem;
+  border: 1px solid #b9abe1;
+  color: inherit;
+  background: #18173f66;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#boot #boot-retry { background: #ffe1a0; color: #30243e; border-color: #ffe1a0; }
+#boot #boot-language {
+  margin-top: .8rem;
+  color: #ece7fa;
+  font-size: .9rem;
+  border: none;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: .25em;
+}
+#boot button:focus-visible, #fullscreen:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+#boot button:not(:disabled):hover { box-shadow: inset 0 0 0 2px #fff; }
+#boot button:not(:disabled):active { transform: translateY(2px); }
+#boot button:disabled { opacity: .6; cursor: wait; }
+@media (max-height: 530px) {
+  .boot-door { display: none; }
+  .boot-brand { margin-bottom: .75rem; }
+}
 #messages {
   position: absolute;
   inset: 0 0 auto;
-  max-height: 100%;
+  max-height: 20%;
   overflow: auto;
   overflow-wrap: anywhere;
   color: white;
   background: #351918eb;
+  text-align: center;
   font: 14px/1.5 sans-serif;
+  pointer-events: none;
 }
-#messages > div { padding: 12px; }
-
+#messages:not(:empty) { padding: 12px; }
 #controls {
   position: fixed;
   right: 12px;
@@ -56,7 +139,7 @@ body {
 #fullscreen {
   border: 1px solid #ffffff55;
   border-radius: 8px;
-  padding: 9px;
+  padding: 13px;
   color: white;
   background: #0008;
   line-height: 0;
