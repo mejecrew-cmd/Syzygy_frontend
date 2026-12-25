@@ -65,7 +65,7 @@ function reconcile(p) {
 async function getJSON(url,body) {
   if(!local)throw Error('BLOCKED');
   const headers={};
-  if(url.startsWith(path)||url.startsWith(shopApi)||url===couponApi) {
+  if(url.startsWith(path)||url.startsWith(shopApi)||url===couponApi||url===linkApi) {
     if(!account)throw Error('AUTH');
     headers['X-Daily-Account']=account;
   }
@@ -112,7 +112,7 @@ function lock(on) {
 }
 function fail(reason) {
   close();data=null;selected=null;lastNote='';warning='';
-  if(reason==='AUTH'){resetShop();awaitingCoupon=null;account=null;pending=null;source='';kind='';tab='entries';}
+  if(reason==='AUTH'){resetLinks();resetShop();awaitingCoupon=null;account=null;pending=null;source='';kind='';tab='entries';}
   const msg=reason==='AUTH'?'로그인 상태가 바뀌었어요. 로컬 검수 계정으로 다시 연결해 주세요.':
     pending?'요청이 처리됐는지 아직 알 수 없어요. 이 탭에서 같은 요청으로 확인하세요.':
     reason==='INVALID'?'지갑 수량이나 기간을 확인할 수 없어요. 서버 기록을 다시 확인해 주세요.':
@@ -269,7 +269,281 @@ function askSpend(o,note) {
 // G03-02. The coupon is entered once. Only the pending request ID survives
 // a network failure. Never put the code in URLs, persistent storage or markup.
 const couponApi='/daily/coupons';
-const sponsorEnabled=local&&location.search==='?shop=1&sponsor=1';
+// G03-01 · local, static QA content only. No media URLs, trackers or player.
+const linksEnabled=local&&location.search==='?shop=1&sponsor=1&links=1';
+const linkApi='/daily/links';
+const linkTabs={all:'전체',short:'숏폼',video:'영상'};
+const linkKey=r=>r.day+':'+r.slotId;
+const linked=()=>['G052','G053','G054','links-offline'].includes(mode);
+let linkState=null,linkClock=0,linkTimer=0,linkFilter='all',linkTop=0,linkFocus='',linkDetail=null;
+let linkFromMenu=false,linkNotice=null,linkEpoch=0;
+function stopLinks(){
+  clearTimeout(linkTimer);linkTimer=0;
+}
+function resetLinks(){
+  stopLinks();linkEpoch++;
+  linkState=linkDetail=linkNotice=null;linkTop=0;linkFocus='';linkFilter='all';linkFromMenu=false;
+}
+function linkCheck(ok){if(!ok)throw Error('INVALID');}
+function linkPayload(x,cmd){
+  linkCheck(x&&time(x.serverTime)&&dateValid(x.day)&&num(x.revision)&&cols.every(k=>num(x[k]))&&
+    x.paid+x.free===x.total&&Array.isArray(x.slots)&&x.slots.length<=10&&Array.isArray(x.history));
+  const keys=new Set(),videos=new Set(),grants=new Set(),history=new Map();
+  const valid=r=>{
+    linkCheck(r&&dateValid(r.day)&&r.day<=x.day&&/^L(0[1-9]|10)$/.test(r.slotId)&&
+      /^QA_LINK_(0[1-9]|1[0-2])$/.test(r.videoId)&&['short','video'].includes(r.category)&&
+      text(r.title)&&r.title.length<=120&&r.channel==='로컬 검수실'&&r.amount===1);
+    if(r.status==='available'){
+      linkCheck([r.acceptedAt,r.grantDueAt,r.grantedAt,r.grantId].every(v=>v===null));return;
+    }
+    linkCheck(time(r.acceptedAt)&&r.acceptedAt<=x.serverTime&&time(r.grantDueAt)&&r.grantDueAt===r.acceptedAt+10000);
+    if(r.status==='waiting')linkCheck(r.grantedAt===null&&r.grantId===null);
+    else linkCheck(r.status==='granted'&&time(r.grantedAt)&&r.grantedAt>=r.grantDueAt&&r.grantedAt<=x.serverTime&&
+      /^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(r.grantId));
+  };
+  const same=(a,b)=>a&&b&&['day','slotId','videoId','category','channel','title','amount','status',
+    'acceptedAt','grantDueAt','grantedAt','grantId'].every(k=>a[k]===b[k]);
+  for(const r of x.history){
+    valid(r);
+    linkCheck(r.status!=='available'&&!history.has(linkKey(r)));
+    history.set(linkKey(r),r);
+    if(r.grantId){linkCheck(!grants.has(r.grantId));grants.add(r.grantId);}
+  }
+  for(const r of x.slots){
+    valid(r);
+    linkCheck(r.day===x.day&&!keys.has(r.slotId)&&!videos.has(r.videoId));
+    keys.add(r.slotId);videos.add(r.videoId);
+    const match=history.get(linkKey(r));
+    linkCheck(r.status==='available'?!match:same(r,match));
+  }
+  linkCheck(x.received===x.slots.filter(r=>r.status==='granted').length&&
+    x.pending===x.slots.filter(r=>r.status==='waiting').length&&
+    x.received+x.pending===x.history.filter(r=>r.day===x.day).length);
+  if(cmd){
+    const r=x.selected;
+    linkCheck(r&&same(r,history.get(linkKey(cmd)))&&r.videoId===cmd.videoId);
+  }else linkCheck(x.selected===null);
+  return x;
+}
+function verifyLinks(x,latest,range){
+  linkCheck(latest.revision>=Math.max(x.revision,data.revision)&&!reconcile(latest.period));
+  if(latest.revision===x.revision)linkCheck(cols.every(k=>x[k]===latest[k]));
+  const entries=new Map(latest.entries.map(r=>[r.id,r]));
+  for(const r of x.history){
+    if(!r.grantId||utc(r.grantedAt)<range.from||utc(r.grantedAt)>range.to)continue;
+    const e=entries.get(r.grantId);
+    linkCheck(e&&e.source==='link'&&e.kind==='credit'&&e.free===r.amount&&e.paid===0&&
+      e.at===r.grantedAt&&e.sourceId===linkKey(r));
+  }
+}
+function linkCount(){
+  const s=linkState;
+  return '<div class="link-line" data-link-count>오늘 받은 '+s.received+'/'+s.slots.length+' · 대기 '+s.pending+
+    '<small>'+s.day+'</small></div>';
+}
+function linkWait(ms){
+  const n=Math.ceil((ms-linkState.serverTime-Math.max(0,performance.now()-linkClock))/1000);
+  return n>0?n+'초 남음':'처리 중';
+}
+function linkBadge(r){
+  if(r.status==='waiting')return '<span data-due="'+r.grantDueAt+'">'+linkWait(r.grantDueAt)+'</span>';
+  return r.status==='granted'?'지급 완료':'상세 보기';
+}
+function linkThumb(r){
+  return '<span class="link-thumb" aria-hidden="true"><svg viewBox="0 0 64 48"><rect x="8" y="6" width="48" height="36" rx="10"/>'+
+    '<path d="M27 16v16l14-8z" fill="currentColor"/></svg><span>'+linkTabs[r.category]+'</span></span>';
+}
+function linkList(restore=true,note=''){
+  const rows=linkState.slots.filter(r=>linkFilter==='all'||linkFilter===r.category);
+  const cards=rows.map(r=>button('link-open',
+    linkThumb(r)+'<b>'+esc(r.title)+'</b><small>'+esc(r.channel)+'</small>'+
+    '<span class="link-line">'+linkBadge(r)+gem(1,true)+'</span>','link-card',r.slotId,
+    'data-status="'+r.status+'" data-category="'+r.category+'"')).join('');
+  popup('G052','오늘의 1VERSE',linkCount()+
+    '<p class="link-hint">로컬 안내를 열면 10초 뒤 무료 다이아 1개가 지급돼요. 외부 영상은 연결되지 않아요.</p>'+
+    (note?'<p class="warning" role="alert">'+esc(note)+'</p>':'')+
+    '<nav aria-label="오늘의 안내 분류">'+Object.entries(linkTabs).map(([k,v])=>button('link-filter',v,'',k,pressed(linkFilter===k))).join('')+'</nav>'+
+    controls(button('link-history','지급 내역'),button('link-refresh',icon('refresh')+' 다시 확인'))+
+    (cards?'<div class="link-grid">'+cards+'</div>':'<p class="empty">이 분류에 준비된 안내가 없어요.</p>'));
+  if(restore){
+    sheet.scrollTop=linkTop;
+    if(linkFocus)sheet.querySelector('[data-action="link-open"][data-value="'+linkFocus+'"]')?.focus({preventScroll:true});
+  }
+}
+function linkInfo(r){
+  popup('G053','보상 상태','<div class="link-detail stack" data-status="'+r.status+'">'+linkThumb(r)+
+    '<h3>'+esc(r.title)+'</h3><small>'+esc(r.channel)+' · '+r.day+'</small>'+
+    '<p>시험용 정적 안내예요. 창을 닫아도 접수한 건은 그대로 처리돼요.</p>'+
+    '<div class="link-line link-meter">'+linkBadge(r)+gem(1,true)+'</div></div>'+
+    controls(button('link-refresh','다시 확인'),button('link-back','확인','primary')));
+}
+function linkResult(grants){
+  const today=linkState.history.filter(r=>r.day===linkState.day&&r.status==='granted');
+  const rows=grants??today;
+  const ledger=linkState.history.map(r=>'<li class="link-record"><span><b>'+esc(r.title)+'</b><small>'+
+    r.day+' · '+r.slotId+'</small></span><span>'+(r.grantId?gem(r.amount,true):linkBadge(r))+'</span></li>').join('');
+  popup('G054',grants?'자동 지급 결과':'지급 내역',
+    '<section class="link-award stack"><b>'+(grants?'새로 받은 무료 다이아':'오늘 받은 무료 다이아')+'</b>'+
+    '<strong data-link-award>'+gem(rows.reduce((n,r)=>n+r.amount,0),true)+'</strong>'+
+    '<div class="link-line">현재 다이아 <b data-link-total>'+amount(data.total)+'</b></div>'+
+    '<small>유료 '+amount(data.paid)+' · 무료 '+amount(data.free)+'</small></section>'+linkCount()+
+    controls(button('link-back','계속 보기','primary'),button('close','닫기'))+
+    (ledger?'<ul class="link-ledger">'+ledger+'</ul>':'<p class="empty">아직 접수한 안내가 없어요.</p>'));
+}
+function scheduleLinks(){
+  stopLinks();
+  if(!linkState||document.hidden||!linked()||mode==='links-offline')return;
+  const due=linkState.history.filter(r=>r.status==='waiting').map(r=>r.grantDueAt);
+  if(!due.length)return;
+  function tick(){
+    if(document.hidden||!linked()||!linkState)return;
+    sheet.querySelectorAll('[data-due]').forEach(el=>{
+      const s=linkWait(Number(el.dataset.due));if(s!==el.textContent)el.textContent=s;
+    });
+    if(due.some(ms=>linkWait(ms)==='처리 중')){
+      linkTimer=setTimeout(()=>{if(!busy&&linked()&&!document.hidden)readLinks('poll');},1100);
+    }else linkTimer=setTimeout(tick,250);
+  }
+  tick();
+}
+function rememberLinks(){
+  if(mode==='G052'){
+    linkTop=sheet.scrollTop;
+    const v=document.activeElement?.dataset;
+    if(v?.action==='link-open')linkFocus=v.value;
+  }
+}
+function leaveLinks(){
+  if(mode==='G053'){linkAction('link-back');return;}
+  rememberLinks();stopLinks();
+  if(linkFromMenu)sponsorHome();else close();
+}
+function linkAction(action,value){
+  if(!linksEnabled||busy||pending||!data)return;
+  if(action==='links'){
+    linkFromMenu=mode==='G062';linkNotice=null;
+    readLinks('list');return;
+  }
+  if(!linked())return;
+  rememberLinks();
+  if(action==='link-filter'&&mode==='G052'&&Object.hasOwn(linkTabs,value)){
+    linkFilter=value;linkTop=0;linkFocus='';linkList(false);
+    sheet.querySelector('[data-action="link-filter"][aria-pressed=true]').focus({preventScroll:true});return;
+  }
+  if(action==='link-open'&&mode==='G052'){
+    const row=linkState.slots.find(r=>r.slotId===value);
+    if(!row)return;
+    linkFocus=value;linkDetail=row;readLinks('open');return;
+  }
+  if(action==='link-back'){linkNotice=null;readLinks('list');return;}
+  if(action==='link-history'){linkNotice=null;readLinks('history');return;}
+  if(action==='link-refresh')readLinks('refresh');
+}
+async function readLinks(intent){
+  if(!linksEnabled||!data||busy||pending)return;
+  rememberLinks();stopLinks();
+  const epoch=linkEpoch,previous=linkState,oldMode=mode,oldTop=sheet.scrollTop;
+  const oldFocus=document.activeElement?.dataset;
+  const range=rangeOf(data.period);
+  let latest,x,problem,when,note='';
+  lock(true);
+  try{
+    await identify();
+    if(epoch!==linkEpoch)return;
+    if(intent==='open'&&linkDetail.status==='available'){
+      const {day,slotId,videoId}=linkDetail;
+      const cmd={action:'open',requestId:crypto.randomUUID(),day,slotId,videoId};
+      try{
+        x=linkPayload(await getJSON(linkApi,JSON.stringify(cmd)),cmd);
+      }catch(e){
+        if(e.status!==409)throw e;
+        note='오늘의 목록이 바뀌었어요. 새 목록에서 다시 선택하세요.';
+      }
+    }
+    if(!x)x=linkPayload(await getJSON(linkApi));
+    when=performance.now();
+    latest=checkPayload(await getJSON(endpoint(range)),range);
+    verifyLinks(x,latest,range);
+    await identify();
+  }catch(e){problem=e.message||'OFFLINE';}
+  finally{lock(false);}
+  if(epoch!==linkEpoch)return;
+  if(problem==='AUTH'){fail('AUTH');return;}
+  if(problem){
+    popup('links-offline','접수 내역 확인',
+      '<p role="alert" class="warning">지급 상태를 확인하지 못했어요. 다시 등록하지 않고 서버 내역을 확인할게요.</p>'+
+      button('link-refresh','내역 다시 확인','primary'));return;
+  }
+  if(previous&&previous.day!==x.day){linkTop=0;linkFocus='';linkFilter='all';}
+  const known=new Set(previous?.history.map(r=>r.grantId).filter(Boolean));
+  const fresh=previous?x.history.filter(r=>r.grantId&&!known.has(r.grantId)):[];
+  linkState=x;linkClock=when;
+  data=latest;lastNote='';warning='';render();
+  returnFocus=$(linkFromMenu?'main [data-action=sponsor]':'main [data-action=links]');
+  if(fresh.length){
+    linkNotice=fresh;
+    linkResult(fresh);
+  }else if(intent==='history'||(['poll','refresh'].includes(intent)&&oldMode==='G054')){
+    linkResult(linkNotice);
+  }else if(!note&&(intent==='open'||(['poll','refresh'].includes(intent)&&oldMode==='G053'))){
+    const r=x.history.find(r=>linkKey(r)===linkKey(linkDetail)&&r.videoId===linkDetail.videoId);
+    if(r){linkDetail=r;linkInfo(r);}else linkList(true,'접수 상태를 다시 확인해 주세요.');
+  }else linkList(true,note);
+  if(['poll','refresh'].includes(intent)&&mode===oldMode){
+    sheet.scrollTop=oldTop;
+    if(oldFocus?.action)Array.from(sheet.querySelectorAll('[data-action]')).find(b=>
+      b.dataset.action===oldFocus.action&&b.dataset.value===oldFocus.value)?.focus({preventScroll:true});
+  }
+  scheduleLinks();
+}
+// The user may leave the guide and wait in the wallet. Read only when idle,
+// never replacing a checkout, filter, or a draft input. Keep the previous
+// snapshot for the next visit so several new receipts can be grouped.
+function planWalletCheck(force=false){
+  if(!linksEnabled||!linkState||document.hidden||sheet.open||!account||!data)return;
+  const due=linkState.history.filter(r=>r.status==='waiting').map(r=>r.grantDueAt);
+  if(due.length===0)return;
+  stopLinks();
+  const delay=force?50:Math.max(1400,Math.min(...due)-linkState.serverTime-(performance.now()-linkClock)+250);
+  linkTimer=setTimeout(checkIdleWallet,delay);
+}
+function idleWallet(){
+  return !busy&&!pending&&!sheet.open&&!document.hidden&&data&&account&&linkState&&
+    !document.activeElement?.matches('input,select,textarea')&&!$('#dates:not([hidden])')&&!$('#estimate')?.value;
+}
+async function checkIdleWallet(){
+  if(!idleWallet()){planWalletCheck();return;}
+  const seen=linkState,prior=data,id=account,epoch=linkEpoch,range=rangeOf(data.period);
+  const same=()=>idleWallet()&&seen===linkState&&prior===data&&id===account&&linkEpoch===epoch;
+  try{
+    await identify();
+    if(!same())return;
+    const x=linkPayload(await getJSON(linkApi));
+    const latest=checkPayload(await getJSON(endpoint(range)),range);
+    await identify();
+    if(!same())return;
+    verifyLinks(x,latest,range);
+    if(latest.revision>prior.revision){
+      const a=document.activeElement?.dataset;
+      data=latest;warning='';lastNote='';render();
+      if(a?.action)focusAction(a.action,a.value);
+      if(x.history.some(r=>r.grantId&&!seen.history.some(s=>s.grantId===r.grantId)))
+        announce('오늘의 안내 지급 내역과 잔액을 반영했어요.');
+    }
+    if(x.history.some(r=>r.status==='waiting'))planWalletCheck();
+  }catch(e){if(e.message==='AUTH'&&same())fail('AUTH');}
+}
+sheet.addEventListener('close',()=>planWalletCheck());
+function resumeLinks(){
+  if(linksEnabled&&linked()&&!document.hidden&&!busy)readLinks('refresh');
+  else if(!sheet.open)planWalletCheck(true);
+}
+window.addEventListener('focus',resumeLinks);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)stopLinks();else resumeLinks();
+});
+
+const sponsorEnabled=linksEnabled||local&&location.search==='?shop=1&sponsor=1';
 let awaitingCoupon=null;
 const couponErrors={
   COUPON_INVALID:'코드 형식을 확인해 주세요.',
@@ -305,6 +579,7 @@ function sameCoupon(a,b){
 }
 function sponsorHome(){
   popup('G062','무료 충전',`<p>후원 쿠폰이 있다면 이 계정에 무료 다이아를 받을 수 있어요.</p>
+    ${linksEnabled?button('links','오늘의 1VERSE 안내','secondary'):''}
     ${button('coupon',icon('ticket')+' 후원 쿠폰 등록','primary')}
     ${button('coupon-history','내 지급 내역','secondary')}
     <small>검수 전용 · 실제 판매나 결제는 없어요.</small>`);
@@ -672,7 +947,9 @@ function render() {
   app.dataset.screen=tab==='report'?'G01-03':tab==='spend'?'G01-02':'G01-01';
   app.dataset.revision=String(data.revision);
   main.innerHTML=balance()+
-    (sponsorEnabled?button('sponsor',icon('ticket')+' 무료 충전 · 후원 쿠폰','secondary sponsor-link'):'')+
+    (linksEnabled?'<div class="link-menu">'+button('sponsor',icon('ticket')+' 무료 충전','secondary sponsor-link')+
+      button('links',icon('gem')+' 오늘의 안내','link-launch')+'</div>':
+      sponsorEnabled?button('sponsor',icon('ticket')+' 무료 충전 · 후원 쿠폰','secondary sponsor-link'):'')+
     carousel()+
     (warning?`<p role="alert" class="warning" data-balanced="false">${warning} 다시 읽은 뒤 사용하세요.</p>`:'')+
     (lastNote?`<p role="status" class="ok">${lastNote}</p>`:'')+
@@ -692,6 +969,8 @@ function onAction(el) {
   const {action,value}=el.dataset;
   if(action==='retry'||action==='refresh'){load(data?rangeOf(data.period):null);return;}
   if(!data)return;
+  if(linksEnabled&&action==='close'&&linked()){leaveLinks();return;}
+  if(linksEnabled&&(action==='links'||action.startsWith('link-'))){linkAction(action,value);return;}
   if(mode.startsWith('shop-')){shop(action,value);return;}
   if(['sponsor','coupon','coupon-history','coupon-recover','redeem'].includes(action)){coupons(action);return;}
   switch(action) {
@@ -721,9 +1000,10 @@ sheet.addEventListener('keydown',event=>{
   }
 });
 window.addEventListener('pagehide',()=>{
+  if(linksEnabled){linkEpoch++;stopLinks();if(linked())close();}
   if(['G055','G062','G063'].includes(mode))close();
 });
-sheet.addEventListener('cancel',e=>{e.preventDefault();if(busy)return;if(mode.startsWith('shop-'))shop('close');else{close();selected=null;}});
+sheet.addEventListener('cancel',e=>{e.preventDefault();if(busy)return;if(linksEnabled&&linked())leaveLinks();else if(mode.startsWith('shop-'))shop('close');else{close();selected=null;}});
 main.addEventListener('change',e=>{
   if(!data||busy||!['source','kind'].includes(e.target.id))return;
   source=$('#source').value;kind=$('#kind').value;$('#ledger').innerHTML=entries();
