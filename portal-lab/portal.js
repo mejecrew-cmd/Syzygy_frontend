@@ -1,0 +1,599 @@
+(() => {
+'use strict';
+const local=['localhost','127.0.0.1','[::1]'].includes(location.hostname) &&
+  ['http:','https:'].includes(location.protocol) && window.top===window;
+const api='/daily/portal', app=document.getElementById('app'), scene=document.getElementById('scene');
+const sheet=document.getElementById('sheet'), notice=document.getElementById('notice');
+const categories={all:'전체',stamp:'스탬프',card:'카드',diamond:'다이아',piece:'포토피스',keyring:'키링'};
+const errors={
+  PORTAL_RESERVED:'예약 조각은 다른 11단계 조각과만 합칠 수 있어요.',
+  PORTAL_INVALID_DROP:'같은 숫자나 열린 빈칸으로 옮겨 주세요.',
+  PORTAL_STORAGE_HIDDEN:'이 판에 맡긴 물건이 남아 있어 초기화하지 않았어요.',
+  PORTAL_STORAGE_OFF:'판 설정이 바뀌었어요. 최신 상태를 확인해 주세요.',
+  PORTAL_PRICE_UNSET:'현재 보관함을 확장할 수 없어요.',
+  PORTAL_EMPTY:'이미 비어 있는 칸이에요.',
+  PORTAL_UNKNOWN_CARD:'현재 판의 카드 목록을 확인해 주세요.',
+  PORTAL_NO_ENERGY:'행동력이 부족해요. 여행 상자를 확인해 주세요.',
+  PORTAL_NO_FUNDS:'무료 다이아가 부족해요.',
+  PORTAL_NO_BOX:'열 수 있는 여행 상자가 없어요.',
+  PORTAL_ENERGY_FULL:'행동력이 가득 찼어요. 상자를 보관했어요.',
+  PORTAL_LOCKED:'이전 여행에서 10단계 키링을 먼저 얻어 주세요.',
+  PORTAL_FULL:'빈자리가 없습니다. 같은 물건을 합치거나 하나를 정리해 주세요.',
+  PORTAL_ENERGY:'행동력이 부족해요. 여행 상자를 확인해 주세요.',
+  PORTAL_RELOAD:'다른 곳에서 진행한 여행 기록을 불러왔어요.',
+  PORTAL_MISMATCH:'현재 여행 기록과 달라요. 최신 판을 확인해 주세요.',
+  PORTAL_INVALID:'지금은 그 동작을 할 수 없어요.',
+  PORTAL_STORAGE_DISABLED:'판 설정이 바뀌었어요. 현재 판을 확인해 주세요.',
+  PORTAL_STORAGE_FULL:'보관함이 가득 찼어요. 먼저 한 칸을 비워 주세요.',
+  PORTAL_FUNDS:'다이아가 부족해요.',
+  PORTAL_BOX:'여행 상자와 현재 행동력을 확인해 주세요.',
+  PORTAL_COMPLETE:'이 판의 사진을 완성했어요.',
+  VERSION:'여행 자료와 판의 버전이 달라요. 자료를 다시 읽어 주세요.'
+};
+let catalog=null, state=null, account=null, pending=null, busy=false, generation=0, checked=-1;
+let page='home', memberId='', shot=0, selected=-1, multiple=1, drag=null, modal='', toastTimer, delayed;
+let inspectSlot=-1;
+let category='all', scrollAt=0, listY=0, levelScroll=0, afterCard='', cardId='';
+const num=n=>Number.isSafeInteger(n)&&n>=0;
+const esc=s=>String(s??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
+const icon=(id,c='')=>`<svg aria-hidden="true" class="${c}" viewBox="0 0 24 24"><use href="#${id}"/></svg>`;
+const button=(act,label,cls='',value='',disabled=false,attrs='')=>
+  `<button type="button" data-action="${act}" data-value="${esc(value)}" class="${cls}" ${disabled?'disabled':''} ${attrs}>${label}</button>`;
+const iconButton=(act,id,label,cls='')=>button(act,icon(id),cls,'',false,`aria-label="${label}" title="${label}"`);
+const controls=(...items)=>`<div class="controls">${items.join('')}</div>`;
+const body=text=>`<p>${text}</p>`;
+const title=text=>`<h1>${text}</h1>`;
+const cap=text=>`<span class="kicker">${text}</span>`;
+const medal=kind=>`<span class="medal ${kind}">${icon(kind)}</span>`;
+const symbol=n=>['','leaf','moon','star','orb','box','stamp','energy','card','diamond','keyring','piece','piece'][n];
+const member=id=>catalog.members.find(m=>m.id===id);
+const progress=id=>state.members.find(m=>m.id===id);
+const board=()=>state.board;
+const activeMember=()=>member(board().member);
+const route=()=>activeMember().routes.find(r=>r.id===board().id);
+const nextRoute=()=>activeMember().routes.find(r=>r.order===route().order+1);
+const levelName=(r,n)=>n<=10?r.items[n-1]:n===11?'포토피스':'사진 완성';
+const profile=m=>`<span class="avatar c${catalog.members.indexOf(m)+1}">${esc(m.name.slice(0,1))}</span>`;
+const theme=r=>'sky theme'+Array.from(String(r.background||r.place)).reduce((a,c)=>(a*31+c.codePointAt(0))%5,0);
+const free=()=>board().cells.some((c,i)=>i>0&&!c.covered&&!c.locked&&!c.level);
+const canSelect=i=>{const c=board()?.cells[i];return !!c&&!board().complete&&!c.covered&&(i===0||!c.locked)&&c.level>0&&c.level<12;};
+const movable=i=>i>0&&canSelect(i);
+const canDrop=(i,j)=>{
+  if(!canSelect(i)||i===j)return false;
+  const src=board().cells[i],dst=board().cells[j];
+  if(!dst||dst.covered)return false;
+  if(i===0||j===0)return src.level===11&&dst.level===11;
+  return (!dst.level&&!dst.locked)||(src.level===dst.level&&src.level<11);
+};
+function toast(text) {
+  clearTimeout(toastTimer); notice.textContent=text;
+  toastTimer=setTimeout(()=>notice.textContent='',3500);
+}
+function closeModal() {
+  modal=''; if(sheet.open)sheet.close();
+  sheet.replaceChildren();
+}
+function popup(name,heading,content,required=false) {
+  modal=name; toast('');
+  sheet.innerHTML=`<div class="stack"><div class="line"><h2 id="heading">${heading}</h2>${required?'':iconButton('close','close','닫기','plain')}</div>${content}</div>`;
+  if(!sheet.open)sheet.showModal();
+  sheet.scrollTop=0;
+  sheet.querySelector('button:not([disabled])')?.focus({preventScroll:true});
+}
+function checkCatalog(c) {
+  const ids=new Set(), routes=new Set();
+  if(!c?.version||!Array.isArray(c.members)||c.members.length!==5)throw Error('VERSION');
+  for(const m of c.members) {
+    if(!m.id||ids.has(m.id)||!m.name||!m.routes?.length)throw Error('VERSION');
+    ids.add(m.id);
+    for(const [i,r] of m.routes.entries()) {
+      if(!r.id||routes.has(r.id)||r.order!==i+1||!r.keyring||
+        !Array.isArray(r.items)||r.items.length!==10||!Array.isArray(r.pieces)||r.pieces.length!==2)throw Error('VERSION');
+      routes.add(r.id);
+    }
+  }
+  return c;
+}
+function checkState(s) {
+  if(!s||s.version!==catalog.version||!num(s.revision)||typeof s.started!=='boolean'||
+      !Array.isArray(s.members)||s.members.length!==5||typeof s.storageEnabled!=='boolean')throw Error('VERSION');
+  for(const m of catalog.members) {
+    const x=s.members.find(v=>v.id===m.id);
+    if(!x||!num(x.unlocked)||(s.started&&!x.unlocked)||!num(x.energy)||x.energy>100||
+       !num(x.keys)||!num(x.boxes)||!Array.isArray(x.photos))throw Error('VERSION');
+  }
+  const b=s.board;
+  if((s.active||null)!==(b?.id||null))throw Error('VERSION');
+  if(b&&(!s.started||!member(b.member)?.routes.some(r=>r.id===b.id)||!num(b.revision)||
+    !Array.isArray(b.cells)||b.cells.length!==48||b.cells.some(c=>!c||!num(c.level)||c.level>12||
+      typeof c.locked!=='boolean'||typeof c.covered!=='boolean')||
+    !Array.isArray(b.discovered)||b.discovered.some(n=>!num(n)||n<1||n>10)||
+    !Array.isArray(b.rewards)||b.rewards.some(x=>!x.id||!Object.hasOwn(categories,x.kind)||x.kind==='all'||!num(x.qty))||
+    !Array.isArray(b.storage)||(s.storageEnabled&&(!num(s.capacity)||b.storage.length!==s.capacity||
+      b.storage.some(n=>!num(n)||n>11)))))throw Error('VERSION');
+  return s;
+}
+// The pending byte string belongs to this document and account only. Never put it in storage.
+async function request(url,body) {
+  if(!local)throw Error('BLOCKED');
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),12000);
+  const headers={};
+  if(url.startsWith('/daily/')) {
+    if(!account)throw Error('AUTH');
+    headers['X-Daily-Account']=account;
+  }
+  if(body)headers['Content-Type']='application/json';
+  try {
+    const res=await fetch(url,{method:body?'POST':'GET',headers,body,mode:'same-origin',
+      credentials:'same-origin',cache:'no-store',redirect:'error',signal:ctl.signal});
+    if([401,403].includes(res.status))throw Error('AUTH');
+    const data=await res.json(), code=data?.error?.code;
+    if(['UNAUTHENTICATED','AUTH'].includes(code))throw Error('AUTH');
+    if(!res.ok) {
+      const err=Error(code||'OFFLINE');
+      err.rejected=!!code&&[400,404,409,422].includes(res.status);
+      throw err;
+    }
+    return data;
+  } finally {clearTimeout(timer);}
+}
+async function verify() {
+  const at=generation, id=(await request('/user/me'))?.user?._id;
+  if(typeof id!=='string'||!id.trim()||(account&&account!==id))throw Error('AUTH');
+  if(at!==generation)throw Error('OFFLINE');
+  account=id;checked=at;
+}
+async function sync(action='',args={}) {
+  if(!local||busy)return;
+  busy=true; app.setAttribute('aria-busy','true');app.inert=sheet.inert=true;document.body.setAttribute('aria-busy','true');
+  delayed=setTimeout(()=>toast('여행 기록을 확인하고 있어요…'),800);
+  const replay=!!pending, before=state, formerPage=page, previousMember=memberId;
+  if(action==='inspect')inspectSlot=args.slot;
+  let note='', event=null, result, actual='', failed=null;
+  try {
+    if(!action||checked!==generation||replay)await verify();
+    if(!catalog||(!action&&!pending))catalog=checkCatalog(await request(api+'/catalog'));
+    if(action&&!pending) {
+      if(!state)throw Error('OFFLINE');
+      pending=Object.freeze({action,body:JSON.stringify({revision:state.revision,requestId:crypto.randomUUID(),action,...args})});
+    }
+    const at=generation, start=performance.now();
+    if(checked!==generation)await verify();
+    if(pending) {
+      actual=pending.action;
+      try {
+        result=checkState(await request(api,pending.body));
+        event=result.event;
+      } catch(e) {
+        if(!e.rejected)throw e;
+        pending=null;note=errors[e.message]||'명령을 적용하지 않았어요. 현재 여행을 확인해 주세요.';
+        actual='';
+      }
+    }
+    // A replay can be a cached success followed by newer changes in another window.
+    if(!result||replay||result.revision<(before?.revision??0)) {
+      const latest=checkState(await request(api));
+      if(result&&(latest.revision!==result.revision||result.revision!==JSON.parse(pending.body).revision+1)){event=null;actual='';note='최신 여행 기록을 불러왔어요.';}
+      result=latest;
+    }
+    if(at!==generation||replay||performance.now()-start>1200)await verify();
+    if(result.revision<(before?.revision??0))throw Error('OFFLINE');
+    state={...result,event};pending=null;
+  } catch(e) {
+    failed=e.message;
+    if(failed==='AUTH') {
+      account=null;checked=-1;pending=null;state=null;catalog=null;memberId='';page='home';
+      multiple=1; levelScroll=0; listY=0; category='all'; cardId=''; afterCard='';
+    }
+  } finally {
+    clearTimeout(delayed);toast('');busy=false;app.inert=sheet.inert=false;document.body.removeAttribute('aria-busy');
+  }
+  app.setAttribute('aria-busy','false');closeModal();selected=-1;drag=null;
+  if(failed) {
+    page='blocked';delete app.dataset.revision;app.dataset.screen='blocked';
+    const explanation=failed==='AUTH'?'로그인 상태가 바뀌었어요. 로컬 테스트 계정으로 로그인한 뒤 다시 연결해 주세요.':
+      pending?'마지막 요청의 결과를 확인하지 못했어요. 이 화면에서 같은 요청으로 다시 확인할 수 있어요.':
+      errors[failed]||'여행 기록이 도착하지 않았어요. 연결을 확인해 주세요.';
+    scene.innerHTML=`<section class="pane stack">${title('여행을 잠시 멈췄어요')}${body(explanation)}${button('retry',pending?'같은 요청으로 다시 확인':'다시 연결','primary')}</section>`;
+    return;
+  }
+  if(!member(memberId))memberId=catalog.members[0].id;
+  const b=board();
+  if(b)memberId=b.member;
+  if(actual==='claimBox'&&formerPage==='list')memberId=previousMember;
+  if(!b||b.id!==before?.board?.id||actual==='enter'){levelScroll=0;multiple=1;}
+  if(actual==='claimBox'&&formerPage==='list')page='list';
+  else if(actual==='begin'&&state.started){page='opening';shot=0;}
+  else if(b)page=actual==='enter'?'arrival':'play';
+  else page=state.started&&actual!=='leave'?'list':'home';
+  render();
+  if(note)toast(note);
+  if(actual==='claimBox')toast('여행 상자를 열었어요. 행동력 '+progress(memberId).energy+'/100');
+  if(page==='play') {
+    afterCard=event?.goal?'goal':event?.photo?'photo':'';
+    if(!celebrate()) {
+      if(actual==='expand'||actual==='take')storage();
+      if(actual==='inspect'&&movable(inspectSlot))select(inspectSlot);
+    }
+  }
+}
+
+function show(next) {
+  closeModal(); page=next;selected=-1;render();
+  window.scrollTo(0,next==='list'?listY:0);
+  if(page==='play')celebrate();
+}
+function gate(r,caption,heading,foot='') {
+  return `<section class="hero ${r?theme(r):'sky'}"><small>${caption}</small>
+    <div class="gate"><svg viewBox="0 0 200 180" aria-hidden="true"><use href="#gate"/></svg>${icon('keyring')}</div>
+    ${title(heading)}${foot}</section>`;
+}
+function keyName(m,r) {
+  if(r.entryName)return esc(r.entryName+' 키링');
+  const origin=m.routes.find(x=>x.nextKeyring===r.keyring);
+  return esc(origin?origin.items[9]+' 키링':m.name+'의 첫 키링');
+}
+function home() {
+  return gate(null,'거실 · 중앙 차원문','어디로 이어질까요?')+
+    `<div class="pane stack center">${body(state.started?'키링을 골라 다시 여행을 떠나요.':'성주님이 다섯 친구를 위해 소중한 물건을 준비했어요.')}
+    ${state.started?button('list','키링 보드 열기','primary'):button('begin',icon('keyring')+' 키링 받기','primary')}</div>`;
+}
+function opening() {
+  const m=catalog.members[shot],r=m.routes[0];
+  const ticks=`<div class="ticks">${catalog.members.map((_,i)=>`<i class="${i<=shot?'on':''}"></i>`).join('')}</div>`;
+  return gate(r,`${esc(m.name)}의 첫 키링 · ${shot+1} / 5`,keyName(m,r),ticks)+
+    `<div class="pane stack center">${body(`“${esc(m.name)}, 이 소중한 물건을 간직해 줘.<br>${esc(r.title)}에 갈 수 있을 거야.”`)}
+    ${controls(button('skip','건너뛰기'),button('next',shot<4?'다음':'다섯 키링 확인','primary'))}</div>`;
+}
+function gifts() {
+  return cap('첫 여행의 선물')+title('키링 5개를 받았어요')+
+    catalog.members.map(m=>`<div class="row pane">${profile(m)}<span><b>${keyName(m,m.routes[0])}</b><small>${esc(m.routes[0].title)}</small></span>${medal('keyring')}</div>`).join('')+
+    body('첫 키링은 여행 상자 누계에 들어가지 않아요.')+button('list','키링 보드로','primary');
+}
+function list() {
+  const m=member(memberId), p=progress(memberId);
+  const tabs=catalog.members.map(x=>button('member',profile(x)+esc(x.name),'',x.id,false,`aria-pressed="${x===m}"`)).join('');
+  const rows=m.routes.map(r=>{
+    const open=p.unlocked>=r.order, photo=p.photos.includes(r.id), current=state.active===r.id;
+    return button('route',medal(open?'keyring':'lock')+
+      `<span><b>${r.order}. ${esc(r.title)}</b><small>${open?keyName(m,r):'이전 장소 10단계에서 열려요'}${state.equipped===r.id?' · 장착':''}${current?' · 진행 중':''}</small></span>
+        <em>${photo?'사진 완료':open?'사진 0/2':'잠김'}</em>`,'row'+(!open?' locked':current?' active':''),r.id);
+  }).join('');
+  return `<div class="line"><h1 class="grow">키링 보드</h1>${board()?button('back','진행 판으로'):button('home','거실로')}</div>
+    <div class="tabs">${tabs}</div><div class="line"><strong class="grow">${esc(m.name)} · 사진 ${p.photos.length}/${m.routes.length}</strong>
+    ${button('energy',icon('box')+`상자 ${p.boxes} · 행동력 ${p.energy}`)}</div><div class="routes">${rows}</div>`;
+}
+function destination(id) {
+  const m=member(memberId),r=m.routes.find(x=>x.id===id);
+  if(!r)return;
+  const p=progress(m.id),open=p.unlocked>=r.order;
+  listY=window.scrollY;
+  popup('route',`${esc(m.name)} · ${r.order}번째 여행`,
+    `<div class="hero ${theme(r)}">${icon(open?'keyring':'lock')}<h2>${esc(r.title)}</h2><small>${esc(r.era)} · ${keyName(m,r)}</small></div>`+
+    (open?body(`${p.photos.includes(id)?'사진 완성 · ':''}${board()?'진행 중인 판은 그대로 저장돼요. ':''}키링은 계속 쓸 수 있어요. 텃밭을 돕고 있었다면 여행 중에는 자리를 비워요.`)+button('enter','문 열기','primary',id):
+      body(`먼저 ‘${esc(m.routes[r.order-2]?.title)}’에서 10단계 키링을 얻어 주세요.`)+button('close','키링 보드로')));
+}
+function arrival() {
+  const r=route(),count=state.event?.action==='enter'?state.event.refilled:0;
+  return gate(r,`${esc(activeMember().name)} · ${r.order}번째 여행`,esc(r.title),body(esc(r.era)))+
+    `<div class="pane stack center">${body(count?`빈칸에 물건 ${count}개가 놓였어요.`:'여행할 준비가 됐어요.')}${button('play','판 보기','primary')}</div>`;
+}
+function cellLabel(c,i) {
+  const position=`${Math.floor(i/6)+1}행 ${i%6+1}열`;
+  return position+' '+(c.covered?'가림막':!c.level?'빈칸':
+    (i===0?'사진 예약 ':c.locked?'잠금 ':'')+c.level+'단계 '+levelName(route(),c.level));
+}
+function cells() {
+  return board().cells.map((c,i)=>{
+    const label=esc(cellLabel(c,i));
+    const type=c.covered?'cover':!c.level?'empty':'l'+c.level+(i===0?' fixed':'');
+    const mark=!c.covered&&c.level?icon(symbol(c.level))+`<span>${c.level}</span>`+(i&&c.locked?icon('lock','pin'):''):'';
+    return `<button type="button" class="cell ${type}" data-cell="${i}" aria-label="${label}" title="${label}" aria-pressed="false">${mark}</button>`;
+  }).join('');
+}
+function recent(kind) {
+  const last=board().rewards.filter(x=>x.kind===kind).at(-1);
+  return button('rewards',icon(last?kind:'box')+
+    `<span><small>최근 ${categories[kind]}</small>${esc(last?.name||'획득 보상')}</span>`,'',kind);
+}
+function play() {
+  const m=activeMember(), p=progress(m.id), b=board(), r=route();
+  while(multiple>Math.max(1,p.energy))multiple/=2;
+  const steps=Array.from({length:12},(_,i)=>{
+    const n=i+1,known=b.discovered.includes(n)||(n===10&&b.goalReached)||(n===12&&b.complete),locked=n<=10&&!known;
+    return button('step',icon(locked?'lock':symbol(n))+`<span>${n<11?n+'단계':n===11?'조각':'완성'}</span>`,
+      known?'known':n===10?'target':'',n,false,`aria-label="${n}단계 ${locked?'미발견':esc(levelName(r,n))}"`);
+  }).join('');
+  const stock=b.storage.filter(Boolean).length;
+  const store=state.storageEnabled?button('storage',icon('box')+stock,'','',false,'aria-label="보관함 열기"'):'';
+  const action=p.energy===0?'충전 안내':`탐험 · ${Math.log2(multiple)+1}단계`;
+  const goal=b.complete?'사진 완성':b.goalReached?'사진 조각 합치기':'10단계 '+esc(r.items[9]);
+  return `<div class="profile">${iconButton('ask-leave','leave','귀환석 사용')}${profile(m)}<strong>${esc(m.name)}</strong>
+    ${button('energy',`<span>${icon('energy')}${p.energy}/100 ＋</span><progress aria-label="행동력" value="${p.energy}" max="100"></progress>`,'batt')}
+    ${iconButton('list','keyring','키링 보드로')}${iconButton('settings','settings','설정')}</div>
+    <div class="line"><small class="grow">${r.order}. ${esc(r.title)}</small><strong class="tag">${goal}</strong></div>
+    <div class="progress" aria-label="단계 정보">${steps}</div>
+    <div class="field ${theme(r)}" aria-label="가로 6칸 세로 8칸">${cells()}</div>
+    <div class="hint" aria-live="polite"></div>
+    <div class="toolbar">${iconButton('help','star','합성 방법')}${store}
+      ${b.complete?button('finish','사진과 다음 여행','secondary grow'):
+        button('times','×'+multiple,'','',!p.energy,'aria-label="탐험 배수 변경"')+
+        button('supply',icon('supply')+action,'primary')}</div>
+    <div class="recent">${recent('stamp')}${recent('card')}</div>`;
+}
+function select(i) {
+  selected=i;
+  const b=board(),r=route(),c=b.cells[i],hint=scene.querySelector('.hint');
+  for(const el of scene.querySelectorAll('[data-cell]')) {
+    const j=Number(el.dataset.cell);
+    el.classList.toggle('picked',i===j);el.setAttribute('aria-pressed',String(i===j));
+    el.classList.toggle('aim',i>=0&&canDrop(i,j)&&b.cells[j].level>0);
+  }
+  const text=b.complete?'사진을 완성했어요. 다음 여행을 골라 보세요.':
+    i===0?'예약 조각이에요. 다른 11단계와 합쳐 주세요.':
+    c?`${c.level}단계 · ${esc(levelName(r,c.level))}`:
+    !free()?'빈자리가 없습니다. 합치거나 정리해 주세요.':
+    b.goalReached?'10단계 둘을 합쳐 예약 조각과 연결하세요.':'같은 숫자끼리 끌어 합치거나 차례로 눌러 보세요.';
+  hint.innerHTML=`<span>${text}</span>`+(movable(i)?button('ask-discard','정리'):'');
+}
+function render() {
+  app.dataset.screen={home:'E102',opening:'E102',gifts:'E102',list:'E080',arrival:'E081',play:'E082'}[page];
+  app.dataset.revision=String(state.revision);
+  const draw={home,opening,gifts,list,arrival,play}[page];
+  scene.innerHTML=draw();
+  if(page==='play') {
+    scene.querySelector('.progress').scrollLeft=levelScroll;select(-1);
+  }
+}
+function step(n) {
+  const r=route();
+  if(n<=10&&!board().discovered.includes(n)&&!(n===10&&board().goalReached)) {
+    popup('step',n+'단계 · 미발견',body('이 물건을 만들거나 판에서 직접 누르면 정보를 볼 수 있어요.')+button('close','판으로'));return;
+  }
+  const text=n===12?'사진 조각 두 개를 한 번에 등록해요.':n===11?'10단계 두 개를 합친 뒤 좌상단 조각과 합치세요.':
+    n===10?'처음 만들면 키링을 얻고 같은 장소에서 계속 탐험할 수 있어요.':
+    `같은 물건 두 개를 합치면 ${n+1}단계가 돼요.`;
+  popup('step',n+'단계 안내',`<div class="hero ${theme(r)}">${icon(symbol(n))}<h2>${esc(levelName(r,n))}</h2></div>`+body(text)+button('close','판으로'));
+}
+function help() {
+  popup('help','합성 방법',body('같은 숫자 두 개를 차례로 누르거나 끌어 합쳐요. 합친 칸의 상하좌우 가림막이 열려요. 잠금 물건에 같은 숫자를 옮겨 잠금을 풀어요.')+
+    body('발자국을 누르면 빈칸에 물건 하나가 생겨요. ×1 · ×2 · ×4 · ×8은 행동력 1 · 2 · 4 · 8을 써서 1 · 2 · 3 · 4단계를 꺼내요.')+
+    body('10단계에서 키링을 얻어요. 두 번째 10단계를 만들어 합치고, 좌상단 11과 연결하면 사진이 완성돼요.')+button('close','계속 탐험','primary'));
+}
+
+function energy() {
+  const p=progress(memberId),m=member(memberId),gain=100-p.energy;
+  popup('energy',esc(m.name)+'의 여행 상자',
+    `<div class="hero sky">${icon('box')}<h2>상자 ${p.boxes}개</h2>
+    <small>신규 키링 ${p.keys%7}/7 · 총 ${p.keys}개</small></div>`+
+    body('첫 키링을 제외하고 새 키링 7개마다 상자가 하나 생겨요. 같은 친구라면 다른 장소에서도 열 수 있어요.')+
+    body(!gain?'행동력이 가득 차서 상자를 보관해요.':!p.boxes?'상자를 얻으면 여기서 행동력을 채울 수 있어요.':
+      `상자 1개로 행동력을 ${gain}만큼 채워요.`)+
+    button('claimBox',`상자 열기 · ${p.energy} → 100`,'primary',m.id,!gain||!p.boxes));
+}
+function settings() {
+  popup('settings','여행 설정',body(esc(activeMember().name)+' · '+esc(route().title))+
+    button('help','합성 방법')+button('ask-reset','처음부터 다시')+button('ask-leave','귀환석 사용'));
+}
+function ask(action) {
+  const b=board(),r=route();
+  let heading,description,label;
+  switch(action) {
+    case 'reset': {
+      const count=b.cells.filter((c,i)=>c.level&&(i>0||c.level!==11)).length;
+      const held=b.storage.filter(Boolean).length;
+      heading='처음부터 다시 시작할까요?';
+      description=body(`${esc(activeMember().name)} · ${esc(r.title)}의 물건 ${count}개${state.storageEnabled?'와 보관품 '+held+'개':''}를 지우고 처음 배치로 돌아가요.`)+
+        body(`행동력과 다이아는 돌려받지 못해요. 키링과 사진, 열린 장소, 발견 기록${state.storageEnabled?', 확장한 칸':''}은 유지되고 오늘은 더 보충되지 않아요.`);
+      label='초기화';break;
+    }
+    case 'discard':
+      if(!movable(selected))return;
+      heading='이 물건을 정리할까요?';
+      description=body(`${b.cells[selected].level}단계 · ${esc(levelName(r,b.cells[selected].level))} 1개가 사라져요. 취소하면 그대로 남아요.`);
+      label='정리';break;
+    case 'leave':
+      heading='진행을 저장하고 돌아갈까요?';
+      description=body('거실에서 차원문을 다시 열면 이 장소를 이어서 탐험할 수 있어요.');
+      label='귀환석 사용';break;
+    case 'expand':
+      if(!state.storageEnabled||!num(state.expandCost)||!num(state.diamonds)||b.complete)return;
+      heading='보관함을 한 칸 더 열까요?';
+      description=body(`${state.capacity}칸 → ${state.capacity+1}칸 · 모든 멤버에게 적용돼요.`)+
+        body(`무료 다이아 ${state.diamonds}개 보유 · ${state.expandCost}개 사용`)+
+        (state.diamonds<state.expandCost?body('무료 다이아가 부족해요.'):'');
+      label='한 칸 열기';break;
+    default:return;
+  }
+  popup('ask-'+action,heading,description+controls(button('close','취소'),
+    button(action,label,['discard','reset'].includes(action)?'danger':'primary','',action==='expand'&&state.diamonds<state.expandCost)));
+}
+function storage(message='') {
+  if(!state.storageEnabled)return;
+  const b=board(),r=route(),used=b.storage.filter(Boolean).length;
+  const slots=b.storage.map((n,i)=>button('take',n?icon(symbol(n))+n+'단계':'빈칸','l'+n,i,!n||b.complete,
+    `aria-label="${i+1}번 ${n?esc(levelName(r,n))+' 꺼내기':'빈칸'}"`)).join('');
+  popup('storage',`보관함 · ${used}/${state.capacity}`,
+    (message?body(message):'')+`<div class="slots">${slots}</div>`+
+    (b.complete?body('완성한 판은 보관품을 확인할 수만 있어요.'):
+      body('보관품을 누르면 이 판의 첫 빈칸으로 돌아가요. 물건을 보관함 버튼에 끌어 넣어도 돼요.')+
+      (movable(selected)?button('store',esc(levelName(r,b.cells[selected].level))+' 보관','primary','',used>=state.capacity):'')+
+      (num(state.expandCost)&&num(state.diamonds)?button('ask-expand',icon('diamond')+`${state.expandCost}개로 한 칸 더 열기`):'')));
+}
+function rewards() {
+  const list=board().rewards.filter(x=>category==='all'||x.kind===category);
+  const tabs=['all','stamp','card','diamond'].map(k=>button('filter',categories[k],'',k,false,`aria-pressed="${category===k}"`)).join('');
+  const rows=list.map(x=>button('reward',medal(x.kind)+`<span><small>${categories[x.kind]}</small>
+    <b>${esc(x.name)}</b></span>×${x.qty}`,'row',x.id)).join('');
+  popup('rewards','획득 보상',cap(esc(activeMember().name)+' · '+esc(route().title))+
+    `<div class="controls">${tabs}</div><div class="scroll">${rows||body('아직 획득한 보상이 없어요.')}</div>`);
+  sheet.querySelector('.scroll').scrollTop=scrollAt;
+}
+function rewardDetail(id,fromCard=false) {
+  const item=board().rewards.find(x=>x.id===id);
+  if(!item)return;
+  if(!fromCard)scrollAt=sheet.querySelector('.scroll').scrollTop;
+  const cls=item.kind==='card'?'cardart':'hero';
+  const sticker=item.kind==='diamond'&&item.id.startsWith('STICKER-');
+  popup(fromCard?'card-detail':'detail',categories[item.kind]+' 상세',
+    `<div class="${cls} ${theme(route())}">${icon(item.kind)}<h2>${esc(item.name)}</h2><b>×${item.qty}</b></div>`+
+    body(esc(activeMember().name)+' · '+esc(route().title))+(sticker?body('획득한 스티커예요. 무료 다이아 잔액에는 아직 반영되지 않았어요.'):'')+button('close',fromCard?'축하 화면으로':'목록으로'));
+}
+function celebrate() {
+  const b=board(),r=route(),next=nextRoute();
+  const card=b.rewards.find(x=>x.kind==='card'&&!x.seen);
+  if(afterCard) {
+    const photo=afterCard==='photo';
+    afterCard='';
+    const info=photo?r.pieces.map((piece,i)=>`<div class="line">${medal('piece')}<span class="grow">사진 조각 ${i+1}<br><small>${esc(piece)}</small></span></div>`).join(''):'';
+    const ready=next&&progress(b.member).unlocked>=next.order;
+    const where=ready?body('다음 여행 · '+esc(next.title)):
+      body('여행은 계속돼요. 다음 차원문이 열리길 기다리고 있어요.');
+    const actions=card?button('continue','다음 보상 보기','primary'):
+      (photo?'':button('continue','계속 탐험','primary'))+
+      controls(ready?button('enter','다음 장소로','secondary',next.id):button('list','이전 장소 보기'),button('ask-leave','귀환석'));
+    popup('milestone',photo?'사진을 완성했어요!':'키링을 얻었어요!',
+      `<div class="hero ${theme(r)}">${icon(photo?'piece':'keyring')}<h2>${esc(photo?r.title:r.items[9]+' 키링')}</h2></div>`+
+      info+where+actions);return true;
+  }
+  if(!card)return false;
+  cardId=card.id;
+  popup('card','카드를 얻었어요!',
+    `<div class="cardart ${theme(r)}">${icon('card')}<h2>${esc(card.name)}</h2><b>×${card.qty}</b></div>`+
+    controls(button('view-card','카드 보기'),button('seen','확인 · 계속 탐험','primary',card.id)),true);
+  return true;
+}
+function dismiss() {
+  if(busy||modal==='card')return;
+  if(modal==='detail'){rewards();return;}
+  if(modal==='card-detail'||modal==='milestone'){closeModal();celebrate();return;}
+  if(modal==='ask-expand'){storage();return;}
+  closeModal();
+}
+function boardCommand(action,args={}) {
+  if(!board()||page!=='play')return;
+  return sync(action,{route:board().id,...args});
+}
+function drop(i,j) {
+  if(!canDrop(i,j)){toast('같은 숫자나 열린 빈칸으로 옮겨 주세요.');return;}
+  boardCommand('move',{from:i,slot:j});
+}
+function tap(i) {
+  const b=board(),c=b.cells[i];
+  if(b.complete){step(12);return;}
+  if(selected===i){select(-1);return;}
+  if(selected>=0&&canDrop(selected,i)){drop(selected,i);return;}
+  if(!canSelect(i)) {
+    toast(c.covered?'옆 칸에서 물건을 합쳐 가림막을 열어 주세요.':c.locked?'같은 숫자를 여기로 옮겨 잠금을 풀어 주세요.':'먼저 옮길 물건을 선택해 주세요.');
+    return;
+  }
+  select(i);
+  if(i>0&&c.level<=9&&!b.discovered?.includes(c.level))boardCommand('inspect',{slot:i});
+}
+function storeItem(i) {
+  if(!state.storageEnabled||!movable(i))return;
+  if(!board().storage.includes(0)){select(i);storage('보관함이 가득 찼어요.');return;}
+  boardCommand('store',{slot:i});
+}
+function act(action,v) {
+  if(busy||!local)return;
+  switch(action) {
+    case 'retry':case 'reload':sync();break;
+    case 'begin':sync('begin');break;
+    case 'next':if(shot+1<5){shot++;render();}else show('gifts');break;
+    case 'skip':show('gifts');break;
+    case 'home':show('home');break;
+    case 'list':listY=0;show('list');break;
+    case 'back':case 'play':memberId=board().member;show('play');break;
+    case 'member':memberId=v;listY=0;render();break;
+    case 'route':destination(v);break;
+    case 'enter':sync('enter',{route:v});break;
+    case 'close':case 'continue':dismiss();break;
+    case 'energy':energy();break;
+    case 'claimBox':sync('claimBox',{member:v});break;
+    case 'help':help();break;
+    case 'step':step(Number(v));break;
+    case 'settings':settings();break;
+    case 'ask-reset':case 'ask-leave':case 'ask-discard':case 'ask-expand':ask(action.slice(4));break;
+    case 'reset':case 'leave':case 'expand':boardCommand(action);break;
+    case 'discard':if(movable(selected))boardCommand(action,{slot:selected});break;
+    case 'storage':storage();break;
+    case 'store':storeItem(selected);break;
+    case 'take':if(!free())storage('빈자리가 없습니다.');else boardCommand(action,{slot:Number(v)});break;
+    case 'times': {
+      const energy=progress(memberId).energy;
+      multiple=multiple===8||multiple*2>energy?1:multiple*2;
+      const i=selected;render();select(i);break;
+    }
+    case 'supply':
+      if(!progress(memberId).energy)energy();
+      else if(!free())toast(errors.PORTAL_FULL);
+      else boardCommand('supply',{multiplier:multiple});
+      break;
+    case 'rewards':category='all';scrollAt=0;rewards();break;
+    case 'filter':category=v;scrollAt=0;rewards();break;
+    case 'reward':rewardDetail(v);break;
+    case 'view-card':rewardDetail(cardId,true);break;
+    case 'seen':boardCommand(action,{reward:v});break;
+    case 'finish':afterCard='photo';celebrate();break;
+  }
+}
+sheet.addEventListener('cancel',e=>{e.preventDefault();dismiss();});
+document.addEventListener('click',e=>{
+  const btn=e.target.closest('button');
+  if(!btn||busy||btn.disabled||!local||sheet.open&&!sheet.contains(btn))return;
+  if(btn.hasAttribute('data-cell')) {
+    // Pointer gestures are handled on release. Enter, Space and assistive clicks arrive here.
+    if(e.detail===0&&page==='play')tap(Number(btn.dataset.cell));
+  } else if(btn.dataset.action)act(btn.dataset.action,btn.dataset.value);
+});
+scene.addEventListener('scroll',e=>{if(e.target.matches?.('.progress'))levelScroll=e.target.scrollLeft;},true);
+function cancelDrag() {
+  if(!drag)return;
+  const d=drag;drag=null;
+  d.el.classList.remove('dragging');d.over?.classList.remove('drop');
+  if(d.el.hasPointerCapture(d.id))d.el.releasePointerCapture(d.id);
+}
+function target(e) {
+  return document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-cell],[data-action="storage"]');
+}
+scene.addEventListener('pointerdown',e=>{
+  const el=e.target.closest('[data-cell]');
+  if(!el||!e.isPrimary||e.button!==0||busy||drag||sheet.open||page!=='play')return;
+  el.setPointerCapture(e.pointerId);
+  drag={el,id:e.pointerId,i:Number(el.dataset.cell),x:e.clientX,y:e.clientY};
+});
+scene.addEventListener('pointermove',e=>{
+  const d=drag;
+  if(!d||d.id!==e.pointerId)return;
+  if(!d.moving&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<7)return;
+  d.moving=true;
+  if(!canSelect(d.i))return;
+  d.el.classList.add('dragging');d.over?.classList.remove('drop');
+  const hit=target(e);
+  if(hit&&(hit.dataset.action==='storage'?movable(d.i):canDrop(d.i,Number(hit.dataset.cell)))) {
+    d.over=hit;hit.classList.add('drop');
+  }
+});
+scene.addEventListener('pointerup',e=>{
+  const d=drag;
+  if(!d||d.id!==e.pointerId)return;
+  const hit=target(e);cancelDrag();
+  if(!hit||busy||page!=='play')return;
+  if(!d.moving&&hit===d.el)tap(d.i);
+  else if(hit.dataset.action==='storage')storeItem(d.i);
+  else if(hit!==d.el)drop(d.i,Number(hit.dataset.cell));
+});
+for(const event of ['pointercancel','lostpointercapture'])scene.addEventListener(event,e=>{
+  if(drag?.id===e.pointerId)cancelDrag();
+});
+function changed(){generation++;cancelDrag();}
+for(const event of ['blur','focus','pagehide'])window.addEventListener(event,changed);
+window.addEventListener('pageshow',e=>{if(e.persisted)changed();});
+document.addEventListener('visibilitychange',changed);
+if(local)sync();
+else {
+  app.querySelector('header button').disabled=true;
+  scene.textContent='이 검수판은 로컬 호스트의 로그인된 테스트 세션에서만 열 수 있어요.';
+}
+})();
