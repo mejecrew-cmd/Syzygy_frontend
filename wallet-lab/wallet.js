@@ -1,0 +1,360 @@
+(() => {
+'use strict';
+const $=selector=>document.querySelector(selector);
+const app=$('#app'),main=$('main'),sheet=$('dialog'),message=$('#message');
+const local=['localhost','127.0.0.1','[::1]'].includes(location.hostname)&&
+  ['http:','https:'].includes(location.protocol)&&window.top===window;
+const path='/daily/wallet',DAY=86400000;
+const labels={credit:'지급',spend:'사용',refund:'환불',adjustment:'잔액 조정'};
+const measures={opening:'기초',credited:'지급',spent:'사용',refunded:'환불',adjusted:'조정',closing:'기말'};
+const cols=['paid','free','total'],flows=['credited','spent','refunded','adjusted'];
+const format=new Intl.NumberFormat('ko-KR');
+const esc=s=>String(s??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
+const icon=id=>`<svg aria-hidden="true" class="${id}"><use href="#${id}"/></svg>`;
+const button=(a,label,c='',v='',other='')=>`<button type="button" data-action="${a}" class="${c}" data-value="${esc(v)}" ${other}>${label}</button>`;
+const controls=(...els)=>`<div class="controls">${els.join('')}</div>`;
+const num=x=>Number.isSafeInteger(x)&&x>=0;
+const amount=(n,signed=false)=>(signed&&n>0?'+':'')+format.format(n)+'개';
+const gem=(n,signed=false)=>`<span class="amount">${icon('gem')}${amount(n,signed)}</span>`;
+const utc=n=>new Date(n).toISOString().slice(0,10);
+const stamp=n=>new Date(n).toISOString().replace('T',' ').slice(0,19)+' UTC';
+const dateValid=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&utc(Date.parse(v))===v;
+const validRange=r=>r&&dateValid(r.from)&&dateValid(r.to)&&r.from<=r.to&&(Date.parse(r.to)-Date.parse(r.from))<31*DAY;
+const rangeOf=p=>({from:p.from,to:p.to});
+const endpoint=r=>path+(r?'?from='+r.from+'&to='+r.to:'');
+const text=v=>typeof v==='string'&&v.trim().length>0;
+const time=v=>num(v)&&v<=8640000000000000;
+const pressed=on=>'aria-pressed="'+on+'"';
+const meta=rows=>`<dl class="meta">${rows.map(([title,value])=>`<div><dt>${title}</dt><dd>${value}</dd></div>`).join('')}</dl>`;
+let tab='entries',source='',kind='',mode='',data=null,account=null,generation=0,busy=false,pending=null;
+let selected=null,returnFocus=null,timer=0,warning='',lastNote='';
+function announce(s,quiet=false) {
+  message.classList.toggle('visually-hidden',quiet);
+  clearTimeout(timer);message.textContent=s;
+  if(s)timer=setTimeout(()=>{message.textContent='';},4200);
+}
+function checkPayload(d,r) {
+  const invalid=()=>{throw Error('INVALID');};
+  const metric=(x,signed=false)=>x&&cols.every(k=>signed?Number.isSafeInteger(x[k]):num(x[k]))&&x.paid+x.free===x.total;
+  if(!d||!num(d.revision)||!time(d.serverTime)||!metric(d)||!Array.isArray(d.entries)||!Array.isArray(d.offers))invalid();
+  const p=d.period;
+  if(!validRange(p)||r&&(r.from!==p.from||r.to!==p.to)||!Array.isArray(p.bySource)||
+    !Object.keys(measures).every(key=>metric(p[key],key==='adjusted')))invalid();
+  const ids=new Set();
+  for(const row of d.entries) {
+    if(!row||!text(row.id)||ids.has(row.id)||!text(row.source)||!text(row.label)||
+      !Object.hasOwn(labels,row.kind)||!Number.isSafeInteger(row.paid)||!Number.isSafeInteger(row.free)||
+      !Number.isSafeInteger(row.paid+row.free)||row.status!=='confirmed'||!time(row.at)||
+      utc(row.at)<p.from||utc(row.at)>p.to)invalid();
+    ids.add(row.id);
+  }
+  const offers=new Set();
+  for(const o of d.offers) {
+    if(!o||!text(o.id)||!text(o.version)||!text(o.name)||!num(o.cost)||!o.cost||offers.has(o.id))invalid();
+    offers.add(o.id);
+  }
+  for(const x of p.bySource)if(!x||!text(x.source)||!text(x.label)||
+      !flows.every(key=>metric(x[key],key==='adjusted')))invalid();
+  return d;
+}
+function reconcile(p) {
+  const mismatch=cols.some(k=>p.opening[k]+p.credited[k]-p.spent[k]-p.refunded[k]+p.adjusted[k]!==p.closing[k]);
+  const sources=flows.some(f=>cols.some(k=>p.bySource.reduce((sum,x)=>sum+x[f][k],0)!==p[f][k]));
+  return mismatch?'기초 잔액과 거래를 합산한 값이 기말과 달라요.':sources?'지급처별 합계가 기간 합계와 달라요.':'';
+}
+async function getJSON(url,body) {
+  if(!local)throw Error('BLOCKED');
+  const headers={};
+  if(url.startsWith(path)) {
+    if(!account)throw Error('AUTH');
+    headers['X-Daily-Account']=account;
+  }
+  if(body)headers['Content-Type']='application/json';
+  const controller=new AbortController(),limit=setTimeout(()=>controller.abort(),12000);
+  try {
+    const res=await fetch(url,{headers,body,method:body?'POST':'GET',credentials:'same-origin',mode:'same-origin',
+      cache:'no-store',redirect:'error',signal:controller.signal});
+    if(res.status===401||res.status===403)throw Error('AUTH');
+    const payload=await res.json();
+    if(!res.ok) {
+      const code=payload?.error?.code;
+      if(['AUTH','UNAUTHENTICATED'].includes(code))throw Error('AUTH');
+      const error=Error('REJECTED');
+      if(code&&[400,404,409,422].includes(res.status))error.status=res.status;
+      throw error;
+    }
+    return payload;
+  } finally {clearTimeout(limit);}
+}
+async function identify() {
+  const start=generation;
+  const id=(await getJSON('/user/me'))?.user?._id;
+  if(typeof id!=='string'||!id.trim()||(account&&account!==id))throw Error('AUTH');
+  if(start!==generation)throw Error('OFFLINE');
+  account=id;
+}
+function close() {
+  mode='';if(sheet.open)sheet.close();sheet.replaceChildren();
+  if(returnFocus?.isConnected)returnFocus.focus({preventScroll:true});
+  returnFocus=null;
+}
+function popup(name,heading,body) {
+  if(!sheet.open)returnFocus=document.activeElement;
+  mode=name;sheet.dataset.screen=name==='entry'?'G01-01':name==='shop'?'G059':name;
+  sheet.innerHTML=`<div class="stack"><div class="line"><h2 id="dialog-title" class="grow" tabindex="-1">${heading}</h2>
+    ${button('close',icon('close'),'plain','', 'aria-label="닫기"')}</div>${body}</div>`;
+  if(!sheet.open)sheet.showModal();
+  $('#dialog-title').focus({preventScroll:true});sheet.scrollTop=0;
+}
+function lock(on) {
+  busy=on;app.inert=sheet.inert=on;app.setAttribute('aria-busy',String(on));sheet.setAttribute('aria-busy',String(on));
+}
+function fail(reason) {
+  close();data=null;selected=null;lastNote='';warning='';
+  if(reason==='AUTH'){account=null;pending=null;source='';kind='';tab='entries';}
+  const msg=reason==='AUTH'?'로그인 상태가 바뀌었어요. 로컬 검수 계정으로 다시 연결해 주세요.':
+    pending?'요청이 처리됐는지 아직 알 수 없어요. 이 탭에서 같은 요청으로 확인하세요.':
+    reason==='INVALID'?'지갑 수량이나 기간을 확인할 수 없어요. 서버 기록을 다시 확인해 주세요.':
+    '서버에서 지갑을 읽지 못했어요. 연결을 확인해 주세요.';
+  app.dataset.screen='unavailable';delete app.dataset.revision;
+  main.innerHTML=`<section class="stack pane"><h2>잔액 확인 대기</h2><p role="alert">${msg}</p>
+    ${button('retry',pending?'같은 요청으로 다시 확인':'다시 연결','primary')}</section>`;
+  main.focus();
+}
+// No credential or command is persisted. Refresh cannot displace an uncertain write.
+async function load(range=null,offerId='',submit=false) {
+  if(busy||!local||range&&!validRange(range))return;
+  const replay=!!pending,previous=data,quote=selected;
+  const anchor=document.activeElement?.dataset?.action||'';
+  let result,reason='',reasonStatus=0,confirmed=false;
+  announce('');lock(true);
+  try {
+    await identify();
+    if(submit&&!pending) {
+      if(!quote||mode!=='confirm'||previous.total<quote.cost||warning)throw Error('INVALID');
+      const command={action:'spend',revision:previous.revision,requestId:crypto.randomUUID(),offerId:quote.id,version:quote.version};
+      pending=Object.freeze({body:JSON.stringify(command),range:rangeOf(previous.period),offerId:quote.id});
+    }
+    if(pending) {
+      range=pending.range;offerId=pending.offerId;
+      try {
+        result=checkPayload(await getJSON(endpoint(range),pending.body),range);
+        confirmed=true;
+      } catch(e) {
+        if(!e.status)throw e;
+        pending=null;reasonStatus=e.status;
+      }
+    }
+    if(!result||replay) {
+      const current=checkPayload(await getJSON(endpoint(range)),range);
+      if(result&&current.revision<result.revision)throw Error('OFFLINE');
+      result=current;
+    }
+    await identify();
+    if(previous&&result.revision<previous.revision)throw Error('OFFLINE');
+    pending=null;
+  } catch(e){reason=e.message;}
+  finally{lock(false);}
+  if(reason){fail(reason);return;}
+  close();selected=null;data=result;warning=reconcile(data.period);
+  lastNote=confirmed?'사용이 확정됐어요. 최신 잔액을 반영했어요.':'';
+  if(confirmed)tab='spend';
+  render();
+  if(confirmed){focusAction('offer',offerId);return;}
+  if(offerId) {
+    const item=data.offers.find(o=>o.id===offerId);
+    focusAction('offer',offerId);
+    if(warning){announce(warning);return;}
+    if(!item){announce('이 상품은 더 이상 사용할 수 없어요.');return;}
+    if(reasonStatus===400||reasonStatus===404){announce('요청이 거절됐어요. 최신 상품 정보를 확인하세요.');return;}
+    const changed=quote&&(quote.cost!==item.cost||quote.version!==item.version||quote.name!==item.name);
+    askSpend(item,changed?'가격이나 조건이 바뀌었어요. 다시 확인하세요.':
+      reasonStatus===409?'다른 곳에서 잔액이나 조건이 바뀌었어요. 다시 확인하세요.':
+      reasonStatus===422?'잔액이 부족해 요청이 처리되지 않았어요.':'');return;
+  }
+  if(['preset','apply-period'].includes(anchor)) {
+    $('#period-head')?.focus();announce('선택 기간의 기록을 불러왔어요.',true);
+  } else if(anchor==='refresh')announce('지갑을 다시 읽었어요.',true);
+}
+function focusAction(action,value) {
+  const target=Array.from(document.querySelectorAll('main [data-action]')).find(x=>
+    x.dataset.action===action&&(value===undefined||x.dataset.value===String(value)));
+  (target||main).focus({preventScroll:true});
+}
+function carousel() {
+  const tabs={entries:'이용 내역',spend:'사용 확인',report:'기간 대조'};
+  return `<nav aria-label="지갑 메뉴">${Object.entries(tabs).map(([id,label])=>button('tab',label,'',id,pressed(id===tab))).join('')}</nav>`;
+}
+function balance() {
+  return `<section aria-labelledby="current" class="balance"><div class="line"><strong class="grow" id="current">현재 보유량</strong>
+   <small>${stamp(data.serverTime).slice(0,16)} UTC</small></div>
+   <strong class="amount" data-balance="total">${icon('gem')}${amount(data.total)}</strong>
+   <dl><div><dt>유료 다이아</dt><dd data-balance="paid">${amount(data.paid)}</dd></div>
+   <div><dt>무료 다이아</dt><dd data-balance="free">${amount(data.free)}</dd></div></dl></section>`;
+}
+function period() {
+  const p=data.period,days=1+(Date.parse(p.to)-Date.parse(p.from))/DAY;
+  const active=p.to===utc(data.serverTime)?days:0;
+  return `<section class="stack" aria-labelledby="period-head"><div class="line">
+    <h2 class="grow" id="period-head" tabindex="-1">조회 기간</h2><small>${p.from} ~ ${p.to} · UTC</small></div>
+    <div class="controls preset">${[[1,'오늘'],[7,'최근 7일'],[31,'최근 31일']].map(([n,l])=>button('preset',l,'',n,pressed(active===n))).join('')}
+    ${button('custom','직접 선택','','','aria-expanded="false" aria-controls="dates"')}</div>
+    <div id="dates" class="stack pane" hidden><p>시작일과 종료일을 포함해 31일까지 조회할 수 있어요.</p>
+    <div class="controls"><label>시작일<input type="date" id="from" value="${p.from}"></label>
+    <label>종료일<input type="date" id="to" value="${p.to}"></label></div>
+    <p role="alert" id="date-error"></p>${button('apply-period','기간 적용','primary')}</div></section>`;
+}
+function filtered() {
+  return data.entries.map((entry,i)=>({entry,i})).filter(({entry})=>
+    (!source||entry.source===source)&&(!kind||entry.kind===kind)).sort((a,b)=>b.entry.at-a.entry.at);
+}
+function entries() {
+  const list=filtered();
+  const rows=list.map(({entry:item,i})=>{
+    const sum=item.paid+item.free,delta=sum>0?'positive':sum<0?'negative':'';
+    return `<li>${button('entry',`<span class="mark ${item.kind}">${icon(item.kind)}</span>
+       <span class="grow"><b class="label">${esc(item.label)}</b><small>${stamp(item.at).slice(5,16)} UTC</small></span>
+       <span class="entry-side"><b class="delta ${delta}">${amount(sum,true)}</b><small>${labels[item.kind]} · 확정</small></span>${icon('next')}`,'row',i)}</li>`;
+  }).join('');
+  return `<div class="line"><h2 class="grow">확정 거래</h2><small aria-live="polite">${format.format(list.length)}건</small></div>
+    ${rows?`<ul class="history">${rows}</ul>`:'<p class="empty pane">조건에 맞는 확정 거래가 없어요.</p>'}`;
+}
+function filters() {
+  const sources=new Map(data.period.bySource.map(x=>[x.source,x.label]));
+  for(const row of data.entries)if(!sources.has(row.source))sources.set(row.source,row.label);
+  if(!sources.has(source))source='';
+  const option=(k,v,sel)=>`<option value="${esc(k)}" ${k===sel?'selected':''}>${esc(v)}</option>`;
+  return `<div class="controls filters"><label>지급처와 사용처<select id="source"><option value="">모든 원천</option>
+    ${Array.from(sources,([k,v])=>option(k,v,source)).join('')}</select></label>
+    <label>거래 구분<select id="kind"><option value="">전체</option>
+    ${Object.entries(labels).map(([k,v])=>option(k,v,kind)).join('')}</select></label></div>`;
+}
+function entryDetail(i) {
+  const x=data.entries[i];
+  if(!x)return;
+  const adjustment=x.kind==='adjustment'?'<p>기존 잔액과 원장의 차이를 기록한 조정분이에요. 무료 보상과 구분해요.</p>':'';
+  popup('entry',labels[x.kind]+' 상세',`<h3>${esc(x.label)}</h3>`+
+    meta([['합계',gem(x.paid+x.free,true)],['유료',gem(x.paid,true)],['무료',gem(x.free,true)],
+      ['거래 시각',stamp(x.at)],['상태','확정'],['지급처·사용처',esc(x.label)],['원천 코드',`<code>${esc(x.source)}</code>`],
+      ['주문·보상 번호',x.sourceId?`<code>${esc(x.sourceId)}</code>`:'기록 없음'],['거래 번호',`<code>${esc(x.id)}</code>`]])+
+      adjustment+button('same-source','같은 원천의 내역만 보기','secondary',x.source));
+}
+
+function spending() {
+  const offers=data.offers.map(o=>button('offer',`<span class="mark">${icon('ticket')}</span>
+    <span class="grow"><b class="label">${esc(o.name)}</b><small>${esc(o.version)} · 사용 전 확인</small></span>
+    <b>${gem(o.cost)}</b>${icon('next')}`,'row',o.id,warning?'disabled':'')).join('');
+  return `<div class="line"><h2 class="grow">사용할 항목</h2><small>유료 다이아 우선</small></div>
+    ${offers||'<p class="empty pane">현재 사용할 수 있는 검수 항목이 없어요.</p>'}
+    <p>서버에서 최신 가격과 잔액을 확인한 뒤 사용 여부를 정해요. 이 화면에서는 실제 결제나 환불을 신청할 수 없어요.</p>`;
+}
+function askSpend(o,note) {
+  selected={...o};
+  const lack=Math.max(0,o.cost-data.total),paid=Math.min(data.paid,o.cost),free=o.cost-paid;
+  const rows=[['필요 다이아',gem(o.cost)],['보유 다이아',gem(data.total)]];
+  if(lack)rows.push(['부족한 수량',gem(lack)]);
+  else {
+    rows.push(['유료 사용',gem(paid)],['무료 사용',gem(free)],['사용 후 합계',gem(data.total-o.cost)],
+      ['사용 후 잔액','유료 '+amount(data.paid-paid)+' · 무료 '+amount(data.free-free)]);
+  }
+  popup(lack?'shortage':'confirm',lack?'다이아가 '+amount(lack)+' 부족해요':'다이아를 사용할까요?',
+    `<h3>${esc(o.name)}</h3><small>검수 항목 · ${esc(o.version)}</small>`+
+    (note?`<p class="warning" role="alert">${esc(note)}</p>`:'')+meta(rows)+
+    (lack?'<p>취소하면 잔액은 그대로예요.</p>':'<p>유료분을 먼저 쓰고 나머지를 무료분에서 사용해요.</p>')+
+    controls(button('close','취소'),lack?button('shop','상점으로','primary'):button('confirm',amount(o.cost)+' 사용','primary')));
+  sheet.dataset.screen=lack?'G059':'G01-02';
+}
+function shop() {
+  popup('shop','다이아 상점 · 검수용',
+    '<p class="warning">실제 상품과 결제는 연결하지 않았어요.</p>'+
+    '<p>돌아갈 때 사용 대상의 가격과 잔액을 새로 확인해요. 사용하려면 다시 동의해야 해요.</p>'+
+    controls(button('close','취소'),button('return','가격 다시 확인','primary')));
+}
+function amountsTable(x,title,keys) {
+  return `<table><caption>${esc(title)}</caption><thead><tr><th scope="col">구분</th><th scope="col">유료</th>
+    <th scope="col">무료</th><th scope="col">합계</th></tr></thead><tbody>
+    ${keys.map(k=>`<tr data-measure="${k}" class="${k==='closing'?'total':''}"><th scope="row">${measures[k]}</th>
+      ${cols.map(y=>`<td>${amount(x[k][y],k==='adjusted')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+function report() {
+  const p=data.period;
+  const groups=p.bySource.map(x=>`<details><summary>${esc(x.label)}</summary><div class="stack">
+     ${amountsTable(x,'원천별 확정 수량',flows)}
+     ${button('same-source','거래 내역 보기','secondary',x.source)}</div></details>`).join('');
+  return `<section class="pane stack">${amountsTable(p,'기간 대조 · 다이아',Object.keys(measures))}
+    <p>기초 + 지급 − 사용 − 환불 + 조정 = 기말</p>
+    ${warning?'':'<p class="ok" data-balanced="true">유료·무료 잔액과 원천별 합계가 맞아요.</p>'}
+    <p>사용과 환불은 차감량이에요. 조정분은 부호대로 반영해요. 기간 마지막 잔액과 현재 보유량은 다를 수 있어요.</p></section>
+    <section class="stack"><h2>지급처·사용처별 대조</h2><div>${groups||'<p>기간 내 확정 거래가 없어요.</p>'}</div></section>
+    <section class="pane stack"><h2>무료 공급 가정 비교</h2>
+    <p>이 기간에 확정된 무료 지급은 <strong>${amount(p.credited.free)}</strong>, 실제 무료 사용은 <strong>${amount(p.spent.free)}</strong>예요.</p>
+    <label>같은 기간 예상 무료 지급량<input type="number" inputmode="numeric" min="0" step="1" id="estimate" aria-describedby="example" placeholder="수량 입력"></label>
+    <output for="estimate" id="comparison" aria-live="polite">가정을 입력하면 실제 지급량과 비교해요.</output>
+    <p id="example">검수 예시로 일과 시작 다섯 번은 25개, 하루 완성은 별도 5개예요. 룰렛 기대값과 아직 받지 않은 스티커는 실제 지급에 더하지 않아요.</p>
+    </section>`;
+}
+function render() {
+  app.dataset.screen=tab==='report'?'G01-03':tab==='spend'?'G01-02':'G01-01';
+  app.dataset.revision=String(data.revision);
+  main.innerHTML=balance()+carousel()+
+    (warning?`<p role="alert" class="warning" data-balanced="false">${warning} 다시 읽은 뒤 사용하세요.</p>`:'')+
+    (lastNote?`<p role="status" class="ok">${lastNote}</p>`:'')+
+    (tab==='spend'?spending():period()+(tab==='entries'?filters()+`<section id="ledger" class="stack">${entries()}</section>`:report()));
+}
+function applyDates() {
+  const r={from:$('#from').value,to:$('#to').value};
+  if(!validRange(r)) {
+    $('#date-error').textContent='시작일과 종료일을 확인하세요. 하루부터 31일까지 선택할 수 있어요.';
+    $('#from').focus();return;
+  }
+  load(r);
+}
+function onAction(el) {
+  if(busy||!local||el.disabled||sheet.open&&!sheet.contains(el))return;
+  announce('');
+  const {action,value}=el.dataset;
+  if(action==='retry'||action==='refresh'){load(data?rangeOf(data.period):null);return;}
+  if(!data)return;
+  switch(action) {
+    case 'tab':tab=value;lastNote='';render();focusAction('tab',tab);break;
+    case 'custom': {
+      const box=$('#dates');box.hidden=!box.hidden;el.setAttribute('aria-expanded',String(!box.hidden));
+      if(!box.hidden)$('#from').focus();
+      break;
+    }
+    case 'preset':load({from:utc(data.serverTime-(Number(value)-1)*DAY),to:utc(data.serverTime)});break;
+    case 'apply-period':applyDates();break;
+    case 'entry':entryDetail(Number(value));break;
+    case 'same-source':
+      close();source=value;kind='';tab='entries';lastNote='';render();$('#source').focus();break;
+    case 'offer':
+      selected=data.offers.find(o=>o.id===value);load(rangeOf(data.period),value);break;
+    case 'close':close();selected=null;break;
+    case 'shop':shop();break;
+    case 'return':if(selected)load(rangeOf(data.period),selected.id);break;
+    case 'confirm':if(mode==='confirm'&&selected&&!pending)load(rangeOf(data.period),selected.id,true);break;
+  }
+}
+document.addEventListener('click',e=>{const button=e.target.closest('[data-action]');if(button)onAction(button);});
+sheet.addEventListener('cancel',e=>{e.preventDefault();if(!busy){close();selected=null;}});
+main.addEventListener('change',e=>{
+  if(!data||busy||!['source','kind'].includes(e.target.id))return;
+  source=$('#source').value;kind=$('#kind').value;$('#ledger').innerHTML=entries();
+});
+main.addEventListener('input',e=>{
+  if(!data||e.target.id!=='estimate')return;
+  const v=e.target.valueAsNumber;
+  const diff=data.period.credited.free-v;
+  $('#comparison').textContent=!num(v)?'0 이상의 정수로 입력하세요.':diff===0?'가정과 실제 지급량이 같아요.':
+    '실제 지급량이 가정보다 '+amount(Math.abs(diff))+(diff>0?' 많아요.':' 적어요.');
+});
+function changed(){generation++;}
+for(const event of ['blur','pagehide'])window.addEventListener(event,changed);
+document.addEventListener('visibilitychange',changed);
+window.addEventListener('pageshow',e=>{if(e.persisted)changed();});
+if(local)load();
+else {
+  app.setAttribute('aria-busy','false');$('header button').disabled=true;
+  main.textContent='이 지갑은 로컬 호스트의 검수 계정에서만 열 수 있어요.';
+}
+})();

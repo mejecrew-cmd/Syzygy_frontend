@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <title>다이아 지갑 · UNIZ 실험실</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./wallet.css">
+  <script defer src="./wallet.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol viewBox="0 0 32 30" id="gem">
+      <path fill="#72c4fa" d="M1 10 8 2h16l7 8-15 18Z"/>
+      <path fill="#d1faff" d="m1 10 7-8 3 8Zm10 0 5-8 5 8Zm10 0 3-8 7 8Z"/>
+      <path fill="#a0e5ff" d="M11 10h10l-5 18Z"/>
+      <path fill="#9d9efa" d="m21 10-5 18 15-18Z"/>
+      <g fill="none" stroke="#293d75" stroke-width="1.4" stroke-linejoin="round">
+        <path d="M1 10 8 2h16l7 8-15 18ZM1 10h30M8 2l3 8 5 18 5-18 3-8M11 10l5-8 5 8"/>
+      </g>
+    </symbol>
+    <symbol viewBox="0 0 24 24" id="refresh"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></symbol>
+    <symbol viewBox="0 0 24 24" id="close"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol viewBox="0 0 24 24" id="next"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol viewBox="0 0 24 24" id="ticket"><path d="M2 5h20v5a2 2 0 1 0 0 4v5H2v-5a2 2 0 1 0 0-4Zm13 0v3m0 3v2m0 3v3"/></symbol>
+    <symbol viewBox="0 0 24 24" id="credit"><path d="M12 3v12M7 10l5 5 5-5M3 15v5h18v-5"/></symbol>
+    <symbol viewBox="0 0 24 24" id="spend"><path d="M12 3v12M7 8l5-5 5 5M3 15v5h18v-5"/></symbol>
+    <symbol viewBox="0 0 24 24" id="refund"><path d="M20 17H8a5 5 0 0 1 0-10h11m-5-4 5 4-5 4"/></symbol>
+    <symbol viewBox="0 0 24 24" id="adjustment"><path d="M3 7h18M3 17h18M8 4v6m9 4v6"/></symbol>
+  </svg>
+  <div id="app" aria-busy="true">
+    <header><strong>UNIZ</strong><h1>다이아 지갑</h1>
+      <button data-action="refresh" type="button" aria-label="최신 지갑 다시 읽기" class="plain">
+        <svg aria-hidden="true"><use href="#refresh"/></svg>
+      </button>
+    </header>
+    <aside>로컬 실험용 · 실제 결제 없음</aside>
+    <main tabindex="-1"><p>현재 잔액을 확인하고 있어요.</p></main>
+    <noscript>지갑 검수에는 자바스크립트가 필요합니다.</noscript>
+  </div>
+  <dialog aria-labelledby="dialog-title"></dialog>
+  <div id="message" role="status" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

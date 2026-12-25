@@ -24,7 +24,8 @@ const errors={
   PORTAL_EMPTY:'이미 비어 있는 칸이에요.',
   PORTAL_UNKNOWN_CARD:'현재 판의 카드 목록을 확인해 주세요.',
   PORTAL_NO_ENERGY:'행동력이 부족해요. 여행 상자를 확인해 주세요.',
-  PORTAL_NO_FUNDS:'무료 다이아가 부족해요.',
+  PORTAL_NO_FUNDS:'다이아가 부족해요. 현재 잔액을 다시 확인해 주세요.',
+  PORTAL_PRICE_CHANGED:'가격이 바뀌었어요. 새 금액을 확인해 주세요.',
   PORTAL_NO_BOX:'열 수 있는 여행 상자가 없어요.',
   PORTAL_ENERGY_FULL:'행동력이 가득 찼어요. 상자를 보관했어요.',
   PORTAL_LOCKED:'이전 여행에서 10단계 키링을 먼저 얻어 주세요.',
@@ -891,6 +892,9 @@ function settings() {
   popup('settings','여행 설정',body(esc(activeMember().name)+' · '+esc(route().title))+
     button('help','합성 방법')+button('ask-reset','처음부터 다시')+button('ask-leave','귀환석 사용'));
 }
+function canQuoteExpansion() {
+  return num(state.pDiamonds)&&num(state.diamonds)&&num(state.pDiamonds+state.diamonds)&&num(state.expandCost)&&state.expandCost>0;
+}
 function ask(action) {
   const b=board(),r=route();
   let heading,description,label;
@@ -913,16 +917,19 @@ function ask(action) {
       description=body('거실에서 차원문을 다시 열면 이 장소를 이어서 탐험할 수 있어요.');
       label='귀환석 사용';break;
     case 'expand':
-      if(!state.storageEnabled||!num(state.expandCost)||!num(state.diamonds)||b.complete)return;
+      if(!state.storageEnabled||!canQuoteExpansion()||b.complete)return;
       heading='보관함을 한 칸 더 열까요?';
       description=body(`${state.capacity}칸 → ${state.capacity+1}칸 · 모든 멤버에게 적용돼요.`)+
-        body(`무료 다이아 ${state.diamonds}개 보유 · ${state.expandCost}개 사용`)+
-        (state.diamonds<state.expandCost?body('무료 다이아가 부족해요.'):'');
+        body(`잔액 ${state.diamonds+state.pDiamonds}D · 유료 ${state.pDiamonds}D · 무료 ${state.diamonds}D`)+
+        body(`필요 ${state.expandCost}D · 유료부터 사용`)+
+        (state.diamonds+state.pDiamonds<state.expandCost?
+          body(`${state.expandCost-state.diamonds-state.pDiamonds}D가 부족해요. 검수판에서는 충전할 수 없어요.`):
+          body(`유료 ${Math.min(state.expandCost,state.pDiamonds)}D와 무료 ${Math.max(0,state.expandCost-state.pDiamonds)}D를 써요.`));
       label='한 칸 열기';break;
     default:return;
   }
   popup('ask-'+action,heading,description+controls(button('close','취소'),
-    button(action,label,['discard','reset'].includes(action)?'danger':'primary','',action==='expand'&&state.diamonds<state.expandCost)));
+    button(action,label,['discard','reset'].includes(action)?'danger':'primary','',action==='expand'&&state.diamonds+state.pDiamonds<state.expandCost)));
 }
 function storage(message='') {
   if(!state.storageEnabled)return;
@@ -934,7 +941,7 @@ function storage(message='') {
     (b.complete?body('완성한 판은 보관품을 확인할 수만 있어요.'):
       body('보관품을 누르면 이 판의 첫 빈칸으로 돌아가요. 물건을 보관함 버튼에 끌어 넣어도 돼요.')+
       (movable(selected)?button('store',esc(levelName(r,b.cells[selected].level))+' 보관','primary','',used>=state.capacity):'')+
-      (num(state.expandCost)&&num(state.diamonds)?button('ask-expand',icon('diamond')+`${state.expandCost}개로 한 칸 더 열기`):'')));
+      (canQuoteExpansion()?button('ask-expand',icon('diamond')+`${state.expandCost}개로 한 칸 더 열기`):'')));
 }
 function rewards() {
   const list=board().rewards.filter(x=>category==='all'||x.kind===category);
@@ -1037,7 +1044,8 @@ function act(action,v) {
     case 'step':step(Number(v));break;
     case 'settings':settings();break;
     case 'ask-reset':case 'ask-leave':case 'ask-discard':case 'ask-expand':ask(action.slice(4));break;
-    case 'reset':case 'leave':case 'expand':boardCommand(action);break;
+    case 'reset':case 'leave':boardCommand(action);break;
+    case 'expand':if(canQuoteExpansion())boardCommand(action,{expectedCost:state.expandCost});break;
     case 'discard':if(movable(selected))boardCommand(action,{slot:selected});break;
     case 'storage':storage();break;
     case 'store':storeItem(selected);break;
