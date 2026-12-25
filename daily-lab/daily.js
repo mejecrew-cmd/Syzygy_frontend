@@ -395,6 +395,15 @@ document.addEventListener('visibilitychange',()=>{
         if(!hidden&&!sheet.open&&!busy&&state&&!blocked)run();
     }
 });
+// A visible second window does not always receive a visibility event. No
+// account or reward data crosses tabs. The authenticated read remains authoritative.
+if(local&&'BroadcastChannel' in window) {
+    const channel=new BroadcastChannel('uniz-garden-review');
+    channel.onmessage=e=>{
+        if(e.data==='boxes'&&garden()&&state&&!hidden&&!document.hidden&&!busy&&!blocked&&
+           !unconfirmed&&!drag&&!sheet.open)run();
+    };
+}
 function order() {return board()?.orders.find(o=>o.member===owner);}
 function mealAction(action,args={}){
     if(!board()||!opened.has(current))return toast(message.MEAL_NOT_OPEN);

@@ -81,11 +81,16 @@ function toast(text) {
   toastTimer=setTimeout(()=>notice.textContent='',3500);
 }
 function closeModal() {
+  if(drawEnabled)delete sheet.dataset.screen;
   modal=''; if(sheet.open)sheet.close();
   sheet.replaceChildren();
 }
 function popup(name,heading,content,required=false) {
   modal=name; toast('');
+  if(drawEnabled){
+    const code=({'draw-box':'F094','draw-wait':'F094','draw-result':'F109',card:'F093'})[name];
+    if(code)sheet.dataset.screen=code;else delete sheet.dataset.screen;
+  }
   sheet.innerHTML=`<div class="stack"><div class="line"><h2 id="heading">${heading}</h2>${required?'':iconButton('close','close','닫기','plain')}</div>${content}</div>`;
   if(!sheet.open)sheet.showModal();
   sheet.scrollTop=0;
@@ -125,6 +130,7 @@ function checkState(s) {
   return s;
 }
 function forget() {
+  clearDraw();
   account=null;checked=-1;pending=null;state=null;catalog=null;memberId='';page='home';
   multiple=1;levelScroll=0;listY=0;category='all';cardId='';afterCard='';selected=-1;
   book=null;bookKeys=[];shelf=null;claimedInDocument.clear();resetPhotos();clearDeck();
@@ -309,7 +315,7 @@ function cells() {
 function recent(kind) {
   const last=board().rewards.filter(x=>x.kind===kind).at(-1);
   return button('rewards',icon(last?kind:'box')+
-    `<span><small>최근 ${categories[kind]}</small>${esc(last?.name||'획득 보상')}</span>`,'',kind);
+    `<span><small>최근 ${categories[kind]}</small>${drawEnabled&&last&&kind==='card'?'직접 연결 카드':esc(last?.name||'획득 보상')}</span>`,'',kind);
 }
 function play() {
   const m=activeMember(), p=progress(m.id), b=board(), r=route();
@@ -356,6 +362,8 @@ function render() {
   app.dataset.revision=String(state.revision);
   const draw={home,opening,gifts,list,arrival,play}[page];
   scene.innerHTML=draw();
+  if(drawEnabled&&['home','play','list'].includes(page))
+    scene.insertAdjacentHTML(page==='list'?'afterbegin':'beforeend',drawLauncher());
   if(page==='play') {
     scene.querySelector('.progress').scrollLeft=levelScroll;select(-1);
   }
@@ -649,6 +657,280 @@ function showPhotos(status='') {
 // A publication, a viewing period and a permission to export are different records.
 const cardTypes={fandom:'팬덤',idol:'아이돌',album:'앨범',character:'캐릭터'};
 const cardFields={fandom:'usage',idol:'person',album:'song',character:'pose'};
+// F04/T31 local QA. Only the garden issues serials. Match receipts against
+// wallet entries and card ownership before requesting the next box.
+const drawEnabled=local&&location.search==='?draw=1',drawApi=api+'/card-draw';
+const drawCardId=id=>typeof id==='string'&&/^QA_FAN-0[12]$/.test(id);
+const drawTxn=id=>typeof id==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id);
+const drawLauncher=()=>button('card-draw',icon('box')+' 콩방울 상자 · 기록','draw-launch');
+let drawSession=null,drawTimer;
+function clearDraw(){clearTimeout(drawTimer);drawSession=null;}
+function leaveDraw(){
+  const from=drawSession?.from;
+  clearDraw();
+  if(from==='rewards')rewards();else closeModal();
+  (from==='rewards'?sheet:scene).querySelector('[data-action=card-draw]')?.focus({preventScroll:true});
+}
+function pauseDraw(){
+  clearTimeout(drawTimer);
+  if(!drawSession||busy)return;
+  drawSession.data=null;
+  popup('draw-check','기록을 다시 확인해요',body('카드 공개 기간과 계정 정보를 다시 읽어 주세요.')+
+    button('draw-retry','현재 기록 확인','primary'));
+}
+function checkDraw(x){
+  const bad=()=>{throw Error('DRAW_INVALID');};
+  if(!x||x.version!=='QA_DRAW_V1'||!['trial','pending'].includes(x.mode)||
+    ![x.serverTime,x.validUntil,x.revision,x.paid,x.free,x.total,x.portalRevision,x.gardenRevision,
+      x.harvested,x.carried,x.earned,x.opened,x.remaining,x.available].every(num)||
+    x.paid+x.free!==x.total||x.available>2||x.required!==50||x.carried!==x.harvested%x.required||
+    x.earned!==Math.floor(x.harvested/x.required)||x.opened+x.remaining!==x.earned||
+    ![x.receipts,x.direct,x.links].every(Array.isArray)||x.receipts.length!==x.opened||
+    (x.mode==='trial'?(x.validUntil<=x.serverTime||x.links.length!==2):x.links.length||x.available))bad();
+  const ids=new Set(),cards=new Set(),stamps=new Set();
+  for(const [i,r] of x.receipts.entries()){
+    if(!r||r.box!==i+1||!num(r.openedAt)||r.openedAt>x.serverTime||!/^QA_[\w-]{1,54}$/.test(r.version)||
+      typeof r.exhausted!=='boolean'||!num(r.diamonds)||r.diamonds>2||
+      (r.card!==null?(!/^QA_[\w-]{1,54}$/.test(r.card)||r.diamonds||r.exhausted||r.grantId!==null||cards.has(r.card)):
+        (!r.diamonds||(r.exhausted&&r.diamonds!==1)))||
+      (r.version===x.version&&(!r.requestId||(r.card?!drawCardId(r.card):!r.exhausted)))||
+      (r.requestId&&r.diamonds&&!r.grantId))bad();
+    for(const id of [r.requestId,r.grantId]){
+      if(id===null)continue;
+      if(!drawTxn(id)||ids.has(id))bad();
+      ids.add(id);
+    }
+    if(r.card)cards.add(r.card);
+  }
+  const first=catalog.members[0].routes[0];
+  for(const [i,l] of x.links.entries()){
+    if(l?.route!==first.id||l.level!==i+1||l.stamp!==first.itemIds[i]||l.card!=='QA_FAN-01')bad();
+  }
+  for(const d of x.direct){
+    if(!d||d.card!=='QA_FAN-01'||!first.itemIds.slice(0,2).includes(d.stamp)||stamps.has(d.stamp)||
+      !catalog.members.some(m=>m.routes.some(r=>r.id===d.route&&r.itemIds.includes(d.stamp)))||
+      !['new','duplicate'].includes(d.status)||!num(d.at)||d.at>x.serverTime)bad();
+    stamps.add(d.stamp);
+    if(d.status==='new'){if(cards.has(d.card))bad();cards.add(d.card);}
+  }
+  return x;
+}
+function drawWallet(x,w){
+  if(!w||w.revision!==x.revision||w.paid!==x.paid||w.free!==x.free||w.total!==x.total||
+    !Array.isArray(w.entries)||!w.period||!['from','to'].every(k=>/^\d{4}-\d\d-\d\d$/.test(w.period[k]))||
+    !num(w.serverTime))throw Error('DRAW_WALLET');
+  const today=new Date(w.serverTime).toISOString().slice(0,10);
+  if(w.period.from>today||w.period.to<today)throw Error('DRAW_WALLET');
+  const entries=new Map();
+  for(const e of w.entries.filter(e=>e.source==='harvest')){
+    if(entries.has(e.sourceId))throw Error('DRAW_WALLET');
+    entries.set(e.sourceId,e);
+  }
+  for(const r of x.receipts){
+    if(!r.grantId)continue;
+    const day=new Date(r.openedAt).toISOString().slice(0,10);
+    if(day<w.period.from||day>w.period.to)continue;
+    const e=entries.get(String(r.box));
+    if(!e||e.id!==r.grantId||e.at!==r.openedAt||e.free!==r.diamonds||e.paid!==0||
+      e.kind!=='credit'||e.status!=='confirmed')throw Error('DRAW_WALLET');
+  }
+}
+async function drawSnapshot(old){
+  const start=performance.now(),x=checkDraw(await request(drawApi));
+  if(x.portalRevision<state.revision||old&&(x.revision<old.revision||x.gardenRevision<old.gardenRevision||
+    x.portalRevision<old.portalRevision||x.opened<old.opened||old.receipts.some((r,i)=>
+      ['card','diamonds','exhausted','openedAt','grantId','requestId','version'].some(k=>x.receipts[i][k]!==r[k]))))
+    throw Error('DRAW_CHANGED');
+  const wallet=await request('/daily/wallet');
+  drawWallet(x,wallet);
+  x.fronts=new Map();
+  if(x.mode==='trial'){
+    const data=await request(cardApi),list=checkCards(data).filter(c=>drawCardId(c.id));
+    if(data.mode!=='trial'||list.length!==2||list.filter(c=>!c.owned).length!==x.available)throw Error('DRAW_CHANGED');
+    for(const c of list)if(c.owned){
+      if(c.validUntil!==x.validUntil)throw Error('DRAW_CHANGED');
+      x.fronts.set(c.id,c);
+    }
+    if(x.receipts.some(r=>r.version===x.version&&r.card&&!x.fronts.has(r.card))||
+       x.direct.some(d=>!x.fronts.has(d.card)))throw Error('DRAW_CHANGED');
+    x.deadline=start+x.validUntil-Math.max(data.serverTime,x.serverTime,wallet.serverTime);
+    if(x.deadline<=performance.now())throw Error('DRAW_CHANGED');
+  }
+  return x;
+}
+function drawStatus(x){
+  return '<div class="draw-balance" data-draw-total="'+x.total+'">'+icon('diamond')+
+    '<strong>잔액 '+x.total+'D</strong><small>무료 '+x.free+' · 유료 '+x.paid+'</small></div>';
+}
+function drawDirect(x){
+  const first=catalog.members[0].routes[0];
+  const rows=x.direct.map(d=>{
+    const r=catalog.members.flatMap(m=>m.routes).find(route=>route.id===d.route);
+    const label=esc(r.title)+' · '+esc(r.items[r.itemIds.indexOf(d.stamp)]);
+    return '<div data-direct="'+d.status+'"><small>'+label+'</small><b>'+
+      (d.status==='new'?'카드 1장 획득':'이미 보유 · 추가 지급 없음')+'</b></div>';
+  });
+  if(!rows.length&&x.links.length)rows.push('<small>'+esc(first.title)+'에서 1·2단계 스탬프를 모아 보세요. 같은 카드에 연결돼 있어요.</small>');
+  if(!rows.length)return '';
+  const linked=x.direct[0]?.card;
+  return '<section class="draw-direct"><h3>'+icon('stamp')+' 스탬프 연결</h3>'+rows.join('')+
+    (x.fronts.has(linked)?button('draw-card','연결 카드 보기','',linked):'')+'</section>';
+}
+function drawBoxView(s,x){
+  const active=x.mode==='trial',ok=active&&x.remaining>0;
+  const status=active?(x.remaining?'열 수 있는 상자':'남은 상자'):'개봉 기간 밖';
+  const note=!active?'보관된 기록만 볼 수 있어요.':(x.available?'미보유 카드 '+x.available+'종이 남았어요.':'미보유 카드 소진 · 일반 추첨 대신 1D씩 받아요.');
+  popup('draw-box','콩방울 상자',
+    '<div class="draw-silo">'+icon('box')+'<div><small>'+status+'</small><b data-remaining="'+x.remaining+'">'+x.remaining+'개</b></div>'+
+    '<small>누적 '+x.earned+'개<br>개봉 '+x.opened+'개</small></div>'+
+    '<div class="draw-meter">다음 상자까지 '+(x.required-x.carried)+'개<small>콩방울 '+x.carried+' / '+x.required+'</small>'+
+    '<progress aria-label="콩방울" max="'+x.required+'" value="'+x.carried+'"></progress></div>'+
+    '<p class="draw-note">'+note+'</p>'+
+    controls(button('draw-open','1개 열기','primary','',!ok),
+      button('draw-all','모두 열기 · '+x.remaining,'secondary','',!ok||x.remaining<2))+
+    controls(button('draw-history','개봉 기록 · '+x.opened,'','',!x.opened),button('draw-retry','새로고침'))+
+    drawStatus(x)+drawDirect(x)+'<small>로컬 검수용 가상 카드와 다이아예요.</small>');
+}
+function drawResults(s,x){
+  const results=x.receipts.slice(s.first-1,s.last),cards=results.filter(r=>r.card);
+  const sum=results.reduce((total,r)=>total+r.diamonds,0);
+  const rows=results.filter(r=>s.filter==='all'||(s.filter==='card'?r.card:r.diamonds)).map(r=>{
+    const card=r.version===x.version&&x.fronts.get(r.card);
+    const label=card?'새 카드 · '+koTitle(card):r.card?'카드 1장':(r.exhausted?'소진 대체 · ':'')+'무료 '+r.diamonds+'D';
+    return button('draw-receipt',medal(r.card?'card':'diamond')+'<span><small>'+r.box+'회차</small><b>'+label+
+      '</b></span>'+'<b aria-hidden="true">›</b>','row draw-line',r.box,false,'data-box="'+r.box+'"');
+  }).join('');
+  const tabs=['all','card','diamond'].map(k=>button('draw-filter',categories[k],'',k,false,'aria-pressed="'+(k===s.filter)+'"')).join('');
+  const fronts=s.filter==='diamond'?'':cards.filter(r=>r.version===x.version&&x.fronts.has(r.card))
+    .map(r=>button('draw-card',icon('card')+'<b>'+koTitle(x.fronts.get(r.card))+'</b><span>'+esc(r.card)+'</span>','draw-front',r.card)).join('');
+  popup('draw-result','개봉 결과',cap((s.first===s.last?s.first:s.first+'~'+s.last)+'회차 · '+results.length+'개 확인')+
+    '<div class="draw-summary" data-count="'+results.length+'"><strong>'+icon('card')+' 카드 '+cards.length+'장</strong>'+
+    '<strong>'+icon('diamond')+' 무료 +'+sum+'D</strong></div>'+
+    (fronts?'<div class="draw-fronts">'+fronts+'</div>':'')+
+    controls(tabs)+'<div class="scroll draw-lines">'+(rows||body('해당하는 결과가 없어요.'))+'</div>'+
+    drawStatus(x)+controls(button('draw-history','전체 기록'),button('draw-back','상자로'),button('draw-confirm','확인','primary'))+
+    '<small>검수 전용 · 상자 '+x.remaining+'개 남음</small>');
+  sheet.querySelector('.draw-lines').scrollTop=s.scroll;
+}
+function showDraw(){
+  const s=drawSession,x=s.data;
+  clearTimeout(drawTimer);
+  if(x.mode==='trial'){
+    const left=x.deadline-performance.now();
+    if(left<=0){pauseDraw();return;}
+    drawTimer=setTimeout(pauseDraw,Math.min(2147483647,Math.ceil(left)));
+  }
+  if(s.first)drawResults(s,x);else drawBoxView(s,x);
+  sheet.scrollTop=s.offset;
+}
+function drawSelect(first=0,last=0){
+  Object.assign(drawSession,{first,last,filter:'all',scroll:0,offset:0});
+}
+function drawAction(action,v){
+  if(pending||busy||!drawEnabled)return;
+  if(action==='card-draw'&&(!modal||modal==='rewards')){
+    if(modal==='rewards')scrollAt=sheet.querySelector('.scroll').scrollTop;
+    clearDraw();drawSession={from:modal,data:null,lost:null};
+    drawSelect();loadDraw();return;
+  }
+  if(!drawSession||!modal.startsWith('draw-'))return;
+  if(action==='draw-confirm'||action==='close'){leaveDraw();return;}
+  if(action==='draw-retry'){loadDraw();return;}
+  const s=drawSession,x=s.data;
+  if(!x)return;
+  if(x.mode==='trial'&&performance.now()>=x.deadline){pauseDraw();return;}
+  if(action==='draw-card'&&x.fronts.has(v)){
+    clearTimeout(drawTimer);s.scroll=sheet.querySelector('.draw-lines')?.scrollTop||0;s.offset=sheet.scrollTop;
+    openCards(v);return;
+  }
+  if(action==='draw-history'&&x.opened){drawSelect(1,x.opened);loadDraw();return;}
+  if(action==='draw-back'){drawSelect();loadDraw();return;}
+  if(modal==='draw-box'&&x.mode==='trial'&&x.remaining&&['draw-open','draw-all'].includes(action)){
+    loadDraw(action==='draw-open'?1:x.remaining);return;
+  }
+  if(modal!=='draw-result')return;
+  if(action==='draw-filter'&&['all','diamond','card'].includes(v)){
+    s.filter=v;s.scroll=s.offset=0;showDraw();
+    sheet.querySelector('[data-action=draw-filter][aria-pressed=true]')?.focus({preventScroll:true});
+  }
+  if(action==='draw-receipt'&&x.receipts[Number(v)-1]){drawSelect(Number(v),Number(v));showDraw();}
+}
+async function loadDraw(count=0){
+  if(!drawEnabled||busy||pending||!drawSession)return;
+  const s=drawSession,old=s.data,gen=generation;
+  clearTimeout(drawTimer);
+  busy=true;app.inert=sheet.inert=true;app.setAttribute('aria-busy','true');document.body.setAttribute('aria-busy','true');
+  let failure='';
+  const progress=(n=0)=>popup('draw-wait','콩방울 상자',
+    '<p role="status" data-processing>'+(!n?'서버 기록을 확인하고 있어요.':n+' / '+count+'개 · 개봉 결과 확인 중')+'</p>',true);
+  const stable=()=>{if(gen!==generation||document.hidden)throw Error('DRAW_CHANGED');};
+  progress();
+  try{
+    await verify();
+    let x=await drawSnapshot(old);
+    stable();
+    if(s.lost){
+      // Read only. A different request winning the same serial is history, never our reward.
+      const {first,box,id}=s.lost;
+      const last=x.receipts[box-1]?.requestId===id?box:box-1;
+      if(last>=first)drawSelect(first,last);else drawSelect();
+      s.lost=null;
+    }
+    if(s.last>x.opened)throw Error('DRAW_CHANGED');
+    if(count){
+      if(!old||x.opened!==old.opened||x.remaining!==old.remaining||x.gardenRevision!==old.gardenRevision||
+        x.portalRevision!==old.portalRevision||x.mode!=='trial'||x.available!==old.available||
+        x.validUntil!==old.validUntil||count>x.remaining)throw Error('DRAW_CHANGED');
+      const first=x.opened+1;
+      for(let n=1;n<=count;n++){
+        stable();
+        if(x.mode!=='trial'||performance.now()>=x.deadline)throw Error('DRAW_CHANGED');
+        const box=first+n-1,id=crypto.randomUUID();
+        s.lost={first,box,id};
+        progress(n);
+        await request('/daily/garden',JSON.stringify({action:'openHarvestBox',box,revision:x.gardenRevision,requestId:id}));
+        const next=await drawSnapshot(x),r=next.receipts[box-1];
+        if(!r||r.requestId!==id||r.version!==x.version||next.opened!==box||
+          next.gardenRevision!==x.gardenRevision+1||next.portalRevision!==x.portalRevision||
+          next.revision!==x.revision+Number(!!r.diamonds)||next.paid!==x.paid||
+          next.free!==x.free+r.diamonds||next.harvested!==x.harvested||
+          (x.available===0?!r.exhausted:!r.card||x.fronts.has(r.card)))throw Error('DRAW_CHANGED');
+        x=next;
+        await verify();stable();
+        s.lost=null;drawSelect(first,box);
+      }
+    }
+    await verify();stable();
+    s.data=x;
+    if(state.revision===x.portalRevision)state.diamonds=x.free;
+  }catch(e){
+    failure=e.message||'DRAW_ERROR';
+    if(failure==='AUTH')forget();
+  }finally{
+    busy=false;app.inert=sheet.inert=false;app.setAttribute('aria-busy','false');document.body.removeAttribute('aria-busy');
+  }
+  if(failure==='AUTH'){
+    closeModal();page='blocked';delete app.dataset.revision;app.dataset.screen='blocked';
+    scene.innerHTML='<section class="pane stack">'+title('로그인 상태가 바뀌었어요')+
+      body('현재 계정의 기록을 다시 확인해 주세요.')+button('retry','다시 연결','primary')+'</section>';
+    return;
+  }
+  if(count&&failure!=='AUTH'&&'BroadcastChannel' in window){
+    // A lost response may have committed as well. Never relay balances, identities or commands.
+    try{
+      const channel=new BroadcastChannel('uniz-garden-review');
+      channel.postMessage('boxes');channel.close();
+    }catch{ /* A visibility change also refreshes the garden. */ }
+  }
+  if(s!==drawSession)return;
+  if(failure){
+    popup('draw-error','개봉 기록 확인',body(s.lost?'여기서 멈췄어요. 이미 열린 상자는 다시 열지 않고 결과를 확인할게요.':
+      '계정과 상자 기록을 대조하지 못했어요. 최신 기록을 다시 확인해 주세요.')+
+      button('draw-retry','기록만 다시 읽기','primary'));return;
+  }
+  showDraw();
+}
+
 const cardApi=api+'/cards';
 let deck=null,expireTimer;
 const trialId=id=>typeof id==='string'&&/^QA_[A-Z0-9_-]{1,64}$/.test(id);
@@ -699,7 +981,7 @@ function checkCard(data,meta) {
     reading:data.reading.replace(/^\[|\]$/g,''),meaning:data.meaning,body:data.body,source:data.sourceLabel,extra:data[field]};
 }
 function openCards(id='') {
-  if(!['rewards','collection','card'].includes(modal))return;
+  if(!['rewards','collection','card','draw-box','draw-result'].includes(modal))return;
   if(modal==='collection')bookY=sheet.querySelector('.sticker-grid').scrollTop;
   if(modal==='rewards')scrollAt=sheet.querySelector('.scroll').scrollTop;
   clearDeck();
@@ -714,6 +996,7 @@ function backCards() {
     deck.detail=null;deck.selected='';drawCards();return;
   }
   const source=deck.from;clearDeck();
+  if(drawEnabled&&source.startsWith('draw-')){loadDraw();return;}
   if(source==='collection')showBook();
   else if(source==='card'){closeModal();celebrate();}
   else rewards();
@@ -947,9 +1230,10 @@ function rewards() {
   const list=board().rewards.filter(x=>category==='all'||x.kind===category);
   const tabs=['all','stamp','card','diamond'].map(k=>button('filter',categories[k],'',k,false,`aria-pressed="${category===k}"`)).join('');
   const rows=list.map(x=>button('reward',medal(x.kind)+`<span><small>${categories[x.kind]}</small>
-    <b>${esc(x.name)}</b></span>×${x.qty}`,'row',x.id)).join('');
+    <b>${drawEnabled&&x.kind==='card'?'직접 연결 카드':esc(x.name)}</b></span>×${x.qty}`,'row',x.id)).join('');
   popup('rewards','획득 보상',cap(esc(activeMember().name)+' · '+esc(route().title))+
     controls(button('collection','스티커북','secondary'),button('cards','카드북'),button('photos','포토피스북'))+
+    (drawEnabled?drawLauncher():'')+
     `<div class="controls">${tabs}</div><div class="scroll">${rows||body('아직 획득한 보상이 없어요.')}</div>`);
   sheet.querySelector('.scroll').scrollTop=scrollAt;
 }
@@ -984,12 +1268,13 @@ function celebrate() {
   if(!card)return false;
   cardId=card.id;
   popup('card','카드를 얻었어요!',
-    `<div class="cardart ${theme(r)}">${icon('card')}<h2>${esc(card.name)}</h2><b>×${card.qty}</b></div>`+
+    `<div class="cardart ${theme(r)}">${icon('card')}<h2>${drawEnabled?'직접 연결 카드':esc(card.name)}</h2><b>×${card.qty}</b></div>`+
     controls(button('view-card','카드 보기'),button('seen','확인 · 계속 탐험','primary',card.id)),true);
   return true;
 }
 function dismiss() {
   if(busy||modal==='card'||pending?.action==='sticker'||pending?.action==='photo')return;
+  if(drawEnabled&&modal.startsWith('draw-')){leaveDraw();return;}
   if(modal.startsWith('deck-')){backCards();return;}
   if(modal==='photos'||modal==='photo-retry'){leavePhotos();return;}
   if(modal==='sticker-detail'){showBook();return;}
@@ -1026,6 +1311,7 @@ function storeItem(i) {
 }
 function act(action,v) {
   if(busy||!local)return;
+  if(drawEnabled&&(action==='card-draw'||modal.startsWith('draw-'))){drawAction(action,v);return;}
   switch(action) {
     case 'retry':case 'reload':sync();break;
     case 'begin':sync('begin');break;
@@ -1151,7 +1437,7 @@ scene.addEventListener('pointerup',e=>{
 for(const event of ['pointercancel','lostpointercapture'])scene.addEventListener(event,e=>{
   if(drag?.id===e.pointerId)cancelDrag();
 });
-function changed(){generation++;cancelDrag();}
+function changed(){generation++;cancelDrag();if(drawEnabled&&modal.startsWith('draw-'))pauseDraw();}
 for(const event of ['blur','focus','pagehide'])window.addEventListener(event,changed);
 window.addEventListener('pageshow',e=>{if(e.persisted)changed();});
 document.addEventListener('visibilitychange',changed);

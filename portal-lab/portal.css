@@ -186,3 +186,33 @@ body[aria-busy=true] {cursor:progress}
 .qa-art.jacket {height:clamp(78px,15dvh,122px);aspect-ratio:1;width:auto}
 .qa-art.pose {height:clamp(92px,16dvh,138px);width:100px}
 body[aria-busy=true] dialog .qa-card {visibility:hidden}
+
+/* F094 and F109 reuse portal artwork, fonts, button and focus rules. */
+.draw-launch {width:100%;background:#efe9ff;border-color:#d5c9f4;color:#473886}
+.draw-silo,.draw-summary,.draw-meter,.draw-balance,.draw-direct h3,.draw-direct>div,.draw-summary strong {display:flex;align-items:center;gap:8px}
+.draw-silo,.draw-summary {padding:14px;border-radius:18px;background:linear-gradient(120deg,#e4dcff,#ddf4ff)}
+.draw-silo>svg {width:48px;height:48px;color:#574197;stroke-width:1.4;fill:#fff4d2}
+.draw-silo b {font-size:24px;display:block;line-height:1.15}
+.draw-silo>small,.draw-meter small,.draw-balance small {margin-left:auto;text-align:right}
+.draw-meter,.draw-summary {flex-wrap:wrap;font-weight:750;font-size:14px;justify-content:space-around}
+.draw-meter progress {flex:1 0 100%;accent-color:#477f7a;height:10px}
+.draw-note {font-size:14px}
+.draw-balance {padding:9px 12px;border-radius:12px;background:#eff8f4}
+.draw-balance svg {stroke:#316655}
+.draw-direct {display:grid;gap:8px;padding:12px;border:1px solid var(--border);border-radius:16px}
+.draw-direct>div {display:grid;gap:2px}
+.draw-direct b {font-size:13px}
+.draw-direct [data-direct=duplicate] b {color:var(--quiet)}
+.draw-fronts {display:flex;justify-content:center;gap:10px}
+button.draw-front {width:102px;flex-direction:column;background:linear-gradient(145deg,#343678,#8057a6);border:4px double #ffefc8;color:white;min-height:120px;box-shadow:0 3px 3px #24376122}
+.draw-front span {font-size:11px;color:#fff6d7}
+.draw-front svg {width:32px;height:32px;stroke:var(--gold);stroke-width:1.5}
+.draw-front b {white-space:pre-line}
+.draw-line b {display:block}
+dialog .draw-lines {max-height:28dvh;grid-auto-rows:max-content}
+dialog .draw-line {padding:5px 8px;gap:8px;line-height:1.25}
+dialog[data-screen=F109] .stack {gap:9px}
+dialog[data-screen=F109] .draw-line>.medal {width:30px;height:30px}
+dialog[data-screen=F109] .draw-line>.medal svg {width:19px;height:19px}
+dialog[data-screen=F109] [aria-pressed=true] {background:var(--night);border-color:#7266b7}
+@media (max-height:610px){button.draw-front {min-height:81px;padding-block:4px;gap:3px}dialog[data-screen=F109] .stack {gap:6px}.draw-summary {padding:8px}.draw-silo {padding:8px}}
