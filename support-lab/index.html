@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f7ff">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>고객센터 · UNIZ 검수실</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./support.css">
+  <script defer src="./support.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="spark" viewBox="0 0 24 24"><path d="m12 2 3.2 6.5 7.2 1-5.2 5.1 1.2 7.1-6.4-3.4-6.4 3.4 1.2-7.1-5.2-5.1 7.2-1Z"/></symbol>
+    <symbol id="mail" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="m3 6 9 7 9-7"/></symbol>
+    <symbol id="ticket" viewBox="0 0 24 24"><path d="M3 5h18v4a3 3 0 0 0 0 6v4H3v-4a3 3 0 0 0 0-6Z"/><path d="M14 5v3m0 3v2m0 3v3"/></symbol>
+    <symbol id="bell" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0c0 6 3 6 2 7H3c-1-1 2-1 2-7Zm5 10q2 3 4 0"/></symbol>
+    <symbol id="help" viewBox="0 0 24 24"><path d="M4 17a10 10 0 1 1 5 4l-6 1Z"/><path d="M9 9a3 3 0 1 1 5 2c-1 .8-2 1-2 2m0 3h.1"/></symbol>
+    <symbol id="prev" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="ok" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  </svg>
+  <div id="app" aria-busy="true">
+    <header><strong><svg aria-hidden="true"><use href="#spark"/></svg> UNIZ</strong><span>고객센터</span><small>로컬 검수</small></header>
+    <nav id="nav" aria-label="고객센터 메뉴"></nav>
+    <main id="panel" tabindex="-1"><p>검수 계정을 확인하고 있어요.</p></main>
+    <footer>예시 전용 · 실제 접수나 메일 발송은 없어요.</footer>
+  </div>
+  <p id="status" role="status" aria-live="polite"></p>
+  <dialog id="confirm" aria-labelledby="prompt"></dialog>
+</body>
+</html>
