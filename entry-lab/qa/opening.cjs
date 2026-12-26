@@ -22,7 +22,7 @@ const {chromium}=require('playwright-core');
 const {external,verifiedArt}=require('../../entrance-lab/qa/prepare-art.cjs');
 const fixtureBase='http://127.0.0.1:47863';
 const login='/entry-lab/?signup=resume&unizOpening=review',entryPage='/entrance-lab/?unizOpening=review';
-const game='/index.html?from=signup&unizOpening=review&unizMeal=review';
+const openingGame='/index.html?from=signup&unizOpening=review&unizMeal=review';
 const prefix='uniz.signup.launch.v1',opening='/user/signup/trial/opening';
 const start='/user/signup/trial/start',starter='/user/signup/trial/starter';
 const images=external(process.env.OPENING_SCREENSHOTS);
@@ -52,6 +52,15 @@ const report={player:'Navigation target only. Local build files probed from disk
 const errors=[];
 async function exercise(browser,target,server,width){
   const small=width<500,legacy=width===1280,gift=width===390;
+  const world=width===432;
+  const game=openingGame+(world?'&unizWorld=review':'');
+  if(world||legacy){
+    server.app.locals.wardrobeTestPolicy=backend('./domain/wardrobe').samplePolicy();
+    server.app.locals.roomLayoutTestPolicy=backend('./domain/roomLayoutTrial').samplePolicy();
+  }else{
+    delete server.app.locals.wardrobeTestPolicy;
+    delete server.app.locals.roomLayoutTestPolicy;
+  }
   const mark=name=>{report.cases.push(width+' '+name);console.log('PASS',width,name);};
   const activate=()=>server.app.locals.openingTestPolicy=backend('./domain/signupOpening').samplePolicy();
   if(legacy)delete server.app.locals.openingTestPolicy;else activate();
@@ -173,6 +182,13 @@ async function exercise(browser,target,server,width){
       assert.equal(token.accountId,profile);
       assert.ok(Math.abs(Date.now()-token.issuedAt)<30000);
     };
+    if(world){
+      delete server.app.locals.roomLayoutTestPolicy;
+      await hit('opening-enter');await step('opening-unseen');assert.equal(await marker(),null);
+      server.app.locals.roomLayoutTestPolicy=backend('./domain/roomLayoutTrial').samplePolicy();
+      await hit('opening-enter');await step('opening-unseen');assert.equal(await marker(),null);
+      mark('reconfirm current world availability before launch');
+    }
     await launch();
     mark('only explicit start navigates with fresh same-tab marker and four build probes');
     if(!legacy){
@@ -218,7 +234,7 @@ async function main(){
     const target='http://127.0.0.1:'+server.server.address().port;
     browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_BIN,
       args:['--disable-background-networking','--disable-component-update','--no-first-run']});
-    for(const w of [390,320,1280])await exercise(browser,target,server,w);
+    for(const w of [390,432,320,1280])await exercise(browser,target,server,w);
     assert.deepEqual(errors,[]);
     assert.equal(report.webOpeningPosts,0);
     if(images)fs.writeFileSync(path.join(images,'audit.json'),JSON.stringify(report,null,2)+'\n');

@@ -539,7 +539,7 @@ async function verifyAccount(signal,draft){
   if(draft.policy.starter&&!receipt.starter)throw Error('starterChanged');
   if(receipt.starter)validateStarter(receipt.starter,draft.starter||draft.policy.starter);
   if((draft.opening||serverEntrance)&&receipt.openingEnabled!==true)throw Error('opening');
-  return {actor,starter:receipt.starter,opening:receipt.openingEnabled===true};
+  return {actor,starter:receipt.starter,opening:receipt.openingEnabled===true,world:receipt.worldEnabled===true};
 }
 function checkResult(launch=false){
   runSignup('같은 가입 건 확인',verifyAccount,account=>{
@@ -555,12 +555,13 @@ function checkResult(launch=false){
     else enterGame(account.actor);
   },launch?()=>signedUp('이어 갈 계정을 확인할 수 없어요. 다시 시도하세요.'):uncertain);
 }
-function enterGame(account,opening=false){
+function enterGame(account,opening=false,world=false){
   try{
     const marker=JSON.stringify({accountId:account,issuedAt:Date.now()});
     sessionStorage.setItem(launchKey,marker);
     if(sessionStorage.getItem(launchKey)!==marker)throw Error('storage');
-    location.assign(opening?'../index.html?from=signup&unizOpening=review&unizMeal=review':'../index.html?from=signup');
+    const extra=opening?'&unizOpening=review&unizMeal=review'+(world?'&unizWorld=review':''):'';
+    location.assign('../index.html?from=signup'+extra);
   }catch{
     if(opening)return openingFailure('storage');
     clearLaunch();signedUp('이 탭에서 입장 정보를 저장할 수 없어 멈췄어요. 브라우저 설정을 확인하세요.');
@@ -686,7 +687,7 @@ async function openingSnapshot(signal,draft){
   if(!profile.roster||!garden.stock||typeof garden.stock!=='object'||Array.isArray(garden.stock)||
     !Object.values(garden.stock).every(amount))throw Error('opening');
   if(!amount(profile.free)||!amount(profile.paid))throw Error('walletChanged');
-  return {status:value.status,version:value.version,language:languageLabel(),day:wake.day,
+  return {status:value.status,version:value.version,world:identity.world&&value.status!=='legacy',language:languageLabel(),day:wake.day,
     offset:c.offsetMinutes,wake:c.wakeMinutes,bed:c.bedMinutes,free:profile.free,paid:profile.paid,
     grant:gift?.receiptId??null};
 }
@@ -727,7 +728,7 @@ function readOpening(launch=false){
   },snapshot=>{
     if(!launch)return showOpening(snapshot);
     if(JSON.stringify(before)!==JSON.stringify(snapshot))return showOpening(snapshot,'저장 상태가 달라졌어요. 다시 확인해 주세요.');
-    enterGame(draft.account,true);
+    enterGame(draft.account,true,snapshot.world);
   },openingFailure,true);
 }
 function failedSignup(reason){
