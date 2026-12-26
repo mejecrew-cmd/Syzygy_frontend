@@ -75,5 +75,18 @@ button.link {background:transparent;border:0;justify-content:flex-start;color:va
 .manuscript h2 {margin-top:1rem}
 #app:is([data-screen=B007],[data-screen=B008],[data-screen=B009],[data-screen=B018]) .sky {height:76px;display:flex;align-items:center}
 #app:is([data-screen=B007],[data-screen=B008],[data-screen=B009],[data-screen=B018]) .sky svg {width:100%;height:auto;flex-shrink:0}
+/* B010 handoff. The server owns the visit and the five room assignments. */
+.home-review {display:grid;gap:0;background:#f5f5ff;border:1px solid #e2e2fa;border-radius:17px;padding:4px 14px}
+.home-review .pair {flex-wrap:wrap;row-gap:2px;padding:8px 0;font-size:14px}
+.home-review .pair:last-child {border:0}
+.home-review .pair>span {flex:1 0 auto;color:var(--quiet)}
+.home-review .pair strong {margin-left:auto;text-align:right}
+#app[data-screen=B010] .actions button {flex:1;min-height:48px}
+@media(max-width:370px),(max-height:750px){
+  #app[data-screen=B010] .sky {display:flex;align-items:center;height:71px}
+  #app[data-screen=B010] .sky svg {flex-shrink:0}
+  .home-review {padding-inline:10px}
+  .home-review .pair {font-size:13px}
+}
 .daily-windows {background:var(--mint);color:#1d6355;font-weight:700;padding:10px 12px;border-radius:12px}
 @media(max-width:360px){.grid:has(.field){grid-template-columns:minmax(0,1fr)}}

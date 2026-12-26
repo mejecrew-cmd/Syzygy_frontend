@@ -1,9 +1,10 @@
 import {members} from './content.mjs';
 export const URLS = Object.freeze({ entry:'/entry-lab/', unity:'/?unizMeal=review' });
 const localHosts=['127.0.0.1','localhost','[::1]'];
+export const openingReview=where=>where.search==='?unizOpening=review';
 export function allowed(where, topLevel){
   return topLevel && localHosts.includes(where.hostname) &&
-    ['http:','https:'].includes(where.protocol) && !where.search && !where.hash &&
+    ['http:','https:'].includes(where.protocol) && (!where.search||openingReview(where)) && !where.hash &&
     !where.username && !where.password && ['/entrance-lab/','/entrance-lab/index.html'].includes(where.pathname);
 }
 function read(storage,key){
@@ -63,10 +64,20 @@ const buildFiles=[
   ['loader.js',/javascript|ecmascript/],['framework.js',/javascript|ecmascript/],
   ['data',/octet-stream|binary|unity/],['wasm',/wasm|octet-stream/]
 ];
-export async function loaderReady(request,signal){
+export async function gameFilesReady(request,signal){
+  const response=await request('/index.html',{method:'GET',mode:'same-origin',
+    credentials:'omit',cache:'no-store',redirect:'error',signal});
+  if(!response.ok||response.status!==200||!/^text\/html/i.test(response.headers.get('content-type')||''))return false;
+  const shell=await response.text();
+  const names=['Web','Syzygy_frontend'].filter(name=>
+    buildFiles.every(([file])=>shell.includes('Build/'+name+'.'+file)));
+  return names.length===1&&loaderReady(request,signal,names[0]);
+}
+export async function loaderReady(request,signal,name='Syzygy_frontend'){
+  if(name!=='Syzygy_frontend'&&name!=='Web')return false;
   for(const [file,mime] of buildFiles){
     if(signal.aborted)return false;
-    const response=await request('/Build/Syzygy_frontend.'+file,{method:'HEAD',mode:'same-origin',
+    const response=await request('/Build/'+name+'.'+file,{method:'HEAD',mode:'same-origin',
       credentials:'omit',cache:'no-store',redirect:'error',signal});
     const type=response.headers.get('content-type')||'';
     if(!response.ok || response.status!==200 || !mime.test(type.toLowerCase()) ||

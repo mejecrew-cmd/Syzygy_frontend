@@ -2,7 +2,8 @@
 'use strict';
 // Local UI rehearsal only. The selected provider is a scenario label.
 // A QA profile check never authorizes a real OAuth operation or deletion.
-const resumeSignup=location.search==='?signup=resume';
+const serverEntrance=location.search==='?signup=resume&unizOpening=review';
+const resumeSignup=serverEntrance||location.search==='?signup=resume';
 const enabled=['localhost','127.0.0.1','[::1]'].includes(location.hostname)&&
   ['http:','https:'].includes(location.protocol)&&window.top===window&&
   location.pathname==='/entry-lab/'&&(!location.search||resumeSignup)&&!location.hash;
@@ -115,6 +116,9 @@ function reviewed(){
     btn('return','회원 정보로','','primary'));
 }
 async function readAccount(controller,expectedWallet=null){
+  return (await readProfile(controller,expectedWallet)).id;
+}
+async function readProfile(controller,expectedWallet=null){
   const response=await fetch('/user/me',{method:'GET',mode:'same-origin',credentials:'same-origin',
     cache:'no-store',redirect:'error',signal:controller.signal});
   if(response.status===401||response.status===403)throw Error('expired');
@@ -125,7 +129,8 @@ async function readAccount(controller,expectedWallet=null){
     throw Error('walletChanged');
   if(record?.provider!=='qa'||record.deactivated===true||typeof record._id!=='string'||
     !/^[a-f0-9]{24}$/i.test(record._id))throw Error('invalid');
-  return record._id;
+  return {id:record._id,free:record.diamonds,paid:record.pDiamonds,
+    roster:Object.keys(roomIds).every(ae=>record.aes?.[ae]&&typeof record.aes[ae]==='object'&&!Array.isArray(record.aes[ae]))};
 }
 async function check(done){
   if(!enabled||operation||!context||document.hidden)return;
@@ -176,7 +181,7 @@ function trialUnavailable(message='가입 검수용 서버를 확인할 수 없�
 }
 function signupExit(){
   if(enrol()?.trial)clearLaunch();
-  if(location.search==='?signup=resume')history.replaceState(null,'',location.pathname);
+  if(resumeSignup)history.replaceState(null,'',location.pathname);
   selectProvider();
 }
 async function requestSignup(signal,url,body){
@@ -202,12 +207,12 @@ async function capability(signal){
 }
 // Every async step belongs to one draft. Cancelling, leaving the tab or a
 // subsequent attempt invalidates both reads and writes, even if abort is late.
-async function runSignup(label,task,onSuccess,onError){
+async function runSignup(label,task,onSuccess,onError,opening=false){
   if(!enabled||operation||!enrol()||document.hidden)return;
   const draft=enrol(),actor=context.account,controller=new AbortController(),version=++serial;
   operation={controller,version};
   const timer=setTimeout(()=>controller.abort(),12000);
-  screen('B006','checking',heading('가입 확인 중','')+badge(label)+
+  screen(opening?'B010':'B006','checking',heading(opening?'게임 준비 중':'가입 확인 중','')+badge(label)+
     '<p role="status">결과를 기다리고 있어요.</p>'+btn('cancel','확인 중단'));
   const current=()=>operation?.version===version&&enrol()===draft&&!document.hidden;
   try{
@@ -243,14 +248,21 @@ function startSignup(trial,resume=false){
       if(await readAccount({signal})!==state.accountId)throw Error('mismatch');
       return {receipt:state};
     }
-    return resume?{policy:parsePolicy(await requestSignup(signal,pendingPath))}:{};
+    if(!resume)return {};
+    try{return {policy:parsePolicy(await requestSignup(signal,pendingPath))};}
+    catch(e){
+      // The opted-in entrance also serves a visitor without a pending signup.
+      if(serverEntrance&&e.message==='SIGNUP_REQUIRED')return {};
+      throw e;
+    }
   },({policy,receipt})=>{
     if(receipt){
       const draft=enrol();
       draft.policy={signupRef:receipt.finalizedSignupRef,starter:receipt.starter};
       draft.account=receipt.accountId;draft.receiptOnly=true;
+      draft.opening=receipt.openingEnabled===true;
       signedUp();
-    }else if(resume)acceptPolicy(policy,emailStep);
+    }else if(policy)acceptPolicy(policy,emailStep);
     else signupProviders();
   });
 }
@@ -526,7 +538,8 @@ async function verifyAccount(signal,draft){
   if(actor!==receipt.accountId)throw Error('mismatch');
   if(draft.policy.starter&&!receipt.starter)throw Error('starterChanged');
   if(receipt.starter)validateStarter(receipt.starter,draft.starter||draft.policy.starter);
-  return {actor,starter:receipt.starter};
+  if((draft.opening||serverEntrance)&&receipt.openingEnabled!==true)throw Error('opening');
+  return {actor,starter:receipt.starter,opening:receipt.openingEnabled===true};
 }
 function checkResult(launch=false){
   runSignup('같은 가입 건 확인',verifyAccount,account=>{
@@ -535,18 +548,21 @@ function checkResult(launch=false){
     }
     enrol().account=account.actor;
     enrol().starter=account.starter;
+    enrol().opening=account.opening;
     if(!launch){signedUp();return;}
     if(account.starter)readStarter();
+    else if(account.opening)readOpening();
     else enterGame(account.actor);
   },launch?()=>signedUp('이어 갈 계정을 확인할 수 없어요. 다시 시도하세요.'):uncertain);
 }
-function enterGame(account){
+function enterGame(account,opening=false){
   try{
     const marker=JSON.stringify({accountId:account,issuedAt:Date.now()});
     sessionStorage.setItem(launchKey,marker);
     if(sessionStorage.getItem(launchKey)!==marker)throw Error('storage');
-    location.assign('../index.html?from=signup');
+    location.assign(opening?'../index.html?from=signup&unizOpening=review&unizMeal=review':'../index.html?from=signup');
   }catch{
+    if(opening)return openingFailure('storage');
     clearLaunch();signedUp('이 탭에서 입장 정보를 저장할 수 없어 멈췄어요. 브라우저 설정을 확인하세요.');
   }
 }
@@ -599,7 +615,7 @@ function readStarter(action='read'){
   if(!draft?.trial||!draft.starter||!draft.account)return;
   runSignup('계정과 첫 지급 내역 대조',async signal=>{
     const current=await verifyAccount(signal,draft);
-    if(current.actor!==draft.account||!current.starter)throw Error('mismatch');
+    if(current.actor!==draft.account||!current.starter||current.opening!==draft.opening)throw Error('mismatch');
     const issued=action==='claim'?await starterRequest(signal,draft,true):null;
     const result=await starterRequest(signal,draft,false);
     if(issued&&issued.receiptId!==result.receiptId)throw Error('starterChanged');
@@ -607,9 +623,112 @@ function readStarter(action='read'){
     if(await readAccount({signal},result.balance)!==draft.account)throw Error('mismatch');
     return result;
   },result=>{
-    if(action==='enter')enterGame(draft.account);
+    if(draft.opening&&result.status==='granted'&&(action==='enter'||(action==='read'&&draft.receiptOnly))){
+      draft.grant=result.receiptId;
+      readOpening();
+    }else if(action==='enter')enterGame(draft.account);
     else showStarter(result);
   },starterFailure);
+}
+// B010 is a read-only handoff. B01 previews never call this API. Unity records
+// the first rendered scene and restores the five assignments from the server.
+const roomIds={DOLBO:'ROOM-HYUK',SEYO:'ROOM-SEOK',KONO:'ROOM-NATHAN',KIKY:'ROOM-KENNY',AII:'ROOM-AITO'};
+const clockTime=n=>two(Math.floor(n/60))+':'+two(n%60);
+const amount=n=>Number.isSafeInteger(n)&&n>=0;
+function languageLabel(){
+  let selected;
+  try{selected=localStorage.getItem('uniz-entrance-language');}catch{/* Same default as the game shell. */}
+  if(!['ko','en'].includes(selected))selected=/^ko(-|$)/i.test(navigator.language)?'ko':'en';
+  return selected==='ko'?'한국어':'English';
+}
+async function openingRead(signal,path,draft){
+  const reply=await fetch(path,{signal,method:'GET',credentials:'same-origin',mode:'same-origin',
+    redirect:'error',cache:'no-store',headers:{'X-Daily-Account':draft.account}});
+  if(reply.status===401||reply.status===403)throw Error('expired');
+  if(!reply.ok)throw Error('offline');
+  return reply.json();
+}
+function validateOpening(draft,value){
+  if(value?.accountId!==draft.account||value.signupRef!==draft.policy.signupRef)throw Error('mismatch');
+  const {status,version,viewedAt,rooms}=value;
+  if(!['unseen','seen','legacy','starterPending'].includes(status)||!Array.isArray(rooms)||
+    (status==='legacy'?version!==null:!['qa-opening-v1','qa-opening-v2'].includes(version)))throw Error('opening');
+  if(status==='seen'){
+    if(!amount(viewedAt)||rooms.length!==5||new Set(rooms.map(r=>r?.ae)).size!==5||
+      rooms.some(r=>!Object.hasOwn(roomIds,r?.ae)||roomIds[r.ae]!==r.roomId))throw Error('opening');
+  }else if(viewedAt!==null||rooms.length!==0)throw Error('opening');
+  if(status==='starterPending')throw Error('starterChanged');
+}
+async function checkBuild(signal){
+  // Inspect only the generated shell's fixed build names. Never execute it or
+  // follow a path supplied by the document when probing required files.
+  try{
+    const {gameFilesReady}=await import('../entrance-lab/engine.mjs');
+    if(!await gameFilesReady(fetch,signal))throw Error();
+  }catch{throw Error('build');}
+}
+async function openingSnapshot(signal,draft){
+  const identity=await verifyAccount(signal,draft);
+  if(!identity.opening||identity.actor!==draft.account)throw Error('mismatch');
+  const gift=identity.starter?await starterRequest(signal,draft,false):null;
+  if(gift&&(gift.status!=='granted'||(draft.grant&&gift.receiptId!==draft.grant)))throw Error('starterChanged');
+  const wake=await openingRead(signal,'/daily/wake',draft);
+  const garden=await openingRead(signal,'/daily/garden',draft);
+  const c=wake?.clock;
+  if(!ranges(c?.offsetMinutes,-720,840)||!ranges(c.wakeMinutes,300,539)||!ranges(c.bedMinutes,1260,1439)||
+    !amount(c.opensAt)||!amount(garden?.revision)||!Array.isArray(garden.meal?.windows)||garden.meal.windows.length!==3||
+    c.offsetMinutes!==garden.offsetMinutes||c.opensAt!==garden.wakeOpensAt||!/^\d{4}-\d{2}-\d{2}$/.test(wake.day))
+    throw Error('clock');
+  const value=await openingRead(signal,'/user/signup/trial/opening',draft);
+  validateOpening(draft,value);
+  const profile=await readProfile({signal},gift?.balance);
+  if(profile.id!==draft.account)throw Error('mismatch');
+  if(!profile.roster||!garden.stock||typeof garden.stock!=='object'||Array.isArray(garden.stock)||
+    !Object.values(garden.stock).every(amount))throw Error('opening');
+  if(!amount(profile.free)||!amount(profile.paid))throw Error('walletChanged');
+  return {status:value.status,version:value.version,language:languageLabel(),day:wake.day,
+    offset:c.offsetMinutes,wake:c.wakeMinutes,bed:c.bedMinutes,free:profile.free,paid:profile.paid,
+    grant:gift?.receiptId??null};
+}
+function showOpening(snapshot,note=''){
+  enrol().ready=snapshot;
+  const first=snapshot.status==='unseen';
+  const title=first?'첫 만남을 준비했어요':'다시 만나 반가워요';
+  const detail=first?'냉장고 문 너머에서 다섯 친구가 기다려요. 첫 장면은 게임을 시작하면 열려요.':
+    snapshot.status==='seen'?'다섯 친구에게 방을 배정했어요. 거실에서 이어서 놀아요.':'기존 계정의 진행 상태로 돌아가요.';
+  screen('B010','opening-'+snapshot.status,signupHeader(title,'게임으로')+problem(note)+
+    notice(first?'처음 시작':'이어 하기',detail,'ok')+
+    '<section class="home-review" aria-label="게임 시작 전 확인">'+
+    pair('현재 로그인',method()?method()+' · 검수 계정':'검수 계정 확인')+
+    pair('표시 언어',snapshot.language)+
+    pair('일과일',snapshot.day+' · '+gmt(snapshot.offset))+
+    pair('깨우기 / 재우기',clockTime(snapshot.wake)+' / '+clockTime(snapshot.bed))+
+    pair('다이아','무료 '+snapshot.free+' · 유료 '+snapshot.paid)+
+    (snapshot.grant?pair('첫 선물','수령 확인'):'')+'</section>'+
+    group(btn('signup-opening-back','돌아가기'),btn('signup-opening-enter',first?'게임 시작':'이어 하기','','primary')));
+}
+function openingFailure(reason){
+  clearLaunch();
+  const copy={build:'게임을 시작하는 데 필요한 파일을 불러오지 못했어요.',clock:'기상 시각과 오늘의 일과 정보가 일치하지 않아요.',
+    walletChanged:'현재 잔액이 달라졌어요.',starterChanged:'첫 선물의 지급 내역을 확인하지 못했어요.',
+    storage:'현재 브라우저에서 입장 정보를 저장할 수 없어요. 이 탭의 저장 설정을 확인해 주세요.'};
+  screen('B010','opening-retry',signupHeader('입장 준비를 멈췄어요','다시 확인')+
+    notice(copy[reason]||'게임 진행 기록을 확인하지 못했어요.','재시도하면 저장된 기록만 다시 확인해요.','alert')+
+    btn('signup-opening-read','다시 조회','','primary')+btn('signup-exit','로그인 화면으로'));
+}
+function readOpening(launch=false){
+  const draft=enrol();
+  if(!draft?.trial||!draft.opening||!draft.account)return;
+  const before=draft.ready;
+  clearLaunch();
+  runSignup(launch?'게임 파일과 계정 확인':'일과와 저장 기록 확인',async signal=>{
+    if(launch)await checkBuild(signal);
+    return openingSnapshot(signal,draft);
+  },snapshot=>{
+    if(!launch)return showOpening(snapshot);
+    if(JSON.stringify(before)!==JSON.stringify(snapshot))return showOpening(snapshot,'저장 상태가 달라졌어요. 다시 확인해 주세요.');
+    enterGame(draft.account,true);
+  },openingFailure,true);
 }
 function failedSignup(reason){
   switch(reason){
@@ -680,6 +799,12 @@ function signupAct(action,value){
   if(step==='schedule'&&action==='signup-review'){readTimes();reviewStep();return;}
   if(step==='review-signup'&&action==='signup-submit'){submitSignup();return;}
   if(step==='unconfirmed'&&action==='signup-result'){checkResult();return;}
+  if(step==='opening-retry'&&action==='signup-opening-read'){readOpening();return;}
+  if(['opening-unseen','opening-seen','opening-legacy'].includes(step)){
+    if(action==='signup-opening-enter')readOpening(true);
+    else if(action==='signup-opening-back')location.assign('/entrance-lab/?unizOpening=review');
+    return;
+  }
   if(step==='starter-retry'&&action==='signup-starter-read'){readStarter();return;}
   if(step==='starter-offer'&&action==='signup-starter-claim'){readStarter('claim');return;}
   if(step==='starter-received'&&action==='signup-starter-enter'){readStarter('enter');return;}

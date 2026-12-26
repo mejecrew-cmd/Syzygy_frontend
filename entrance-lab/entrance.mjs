@@ -1,5 +1,5 @@
 import {art,members,scenes,words} from './content.mjs';
-import {allowed,Gate,OpeningEffects,URLS,Visit} from './engine.mjs';
+import {allowed,Gate,OpeningEffects,URLS,Visit,openingReview} from './engine.mjs';
 
 const el=id=>document.getElementById(id);
 if(allowed(location,window.top===window)){
@@ -9,6 +9,7 @@ if(allowed(location,window.top===window)){
 }
 
 function start(){
+  const server=openingReview(location);
   const storage=key=>{try{return window[key];}catch{return null;}};
   const media=matchMedia('(prefers-reduced-motion: reduce)');
   const visit=new Visit(storage('localStorage'),storage('sessionStorage'),navigator.language,media.matches);
@@ -75,7 +76,7 @@ function start(){
         }));
       }catch{failed();}
     };
-    image.src='/entrance-review-art/'+file;
+    image.src=(server?'./art/':'/entrance-review-art/')+file;
   }
 
   function revealMember(){
@@ -177,7 +178,7 @@ function start(){
     effects.stop();
     gate.stop();
     owner=null;
-    location.assign(destination);
+    location.assign(server?'/entry-lab/?signup=resume&unizOpening=review':destination);
   }
   function controls(...options){
     el('actions').replaceChildren(...options.filter(Boolean).map(([action,label,primary])=>{
@@ -290,7 +291,9 @@ function start(){
       present('preview',0,effects.arm(event));
     }else if(action==='enter'&&open(button)){
       visit.language(visit.locale);
-      verify('enter',effects.arm(event));
+      // In server mode B010 verifies the profile and Unity owns the first visit.
+      if(server)go(URLS.entry);
+      else verify('enter',effects.arm(event));
     }
   });
 
