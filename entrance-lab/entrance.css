@@ -18,6 +18,13 @@ button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--i
 .brand small{font-size:.69rem;letter-spacing:.02em;border-radius:8px;background:var(--lav);padding:5px 9px}
 .toggle{font-size:.82rem;font-weight:600;gap:.3rem;min-height:44px}
 .toggle input{width:18px;height:18px}
+.sound{width:fit-content;cursor:pointer}
+.intro .sound{margin-top:.45rem}
+html.watching .intro .sound{visibility:hidden}
+.intro .sound+.actions{margin-top:.4rem}
+#scene-tools{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+#scene-tools:not([hidden])+.story-copy{padding-top:0}
+#scene-tools:not([hidden])+.story-copy h2{margin-top:0}
 select{padding:.52em .75em;font-size:.9rem}
 main,#blocked{width:min(92%,1110px);margin:auto;padding:clamp(1rem,3vw,2.35rem) 0 5rem}
 

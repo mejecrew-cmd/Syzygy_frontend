@@ -24,6 +24,7 @@
           <span class="eyebrow">01 &nbsp; / &nbsp; CHICKPEA PLANET</span>
           <h1 data-text="world"></h1>
           <p data-text="promise"></p>
+          <label class="toggle sound"><input id="opening-sfx" type="checkbox" autocomplete="off"><span data-text="sounds"></span></label>
           <div class="actions">
             <button class="primary" type="button" data-action="preview" data-text="preview"></button>
             <button class="light" type="button" data-action="jump" data-text="jump"></button>
@@ -74,8 +75,11 @@
         <button id="close" data-action="close" data-label="close" type="button">×</button>
       </div>
       <figure class="picture" id="story-art"></figure>
-      <div class="story-copy" aria-live="polite" aria-atomic="true">
+      <div id="scene-tools" hidden>
         <span id="counter" class="eyebrow"></span>
+        <label class="toggle sound"><input id="story-sfx" type="checkbox" autocomplete="off"><span data-text="sounds"></span></label>
+      </div>
+      <div class="story-copy" aria-live="polite" aria-atomic="true">
         <h2 id="story-title" tabindex="-1"></h2>
         <p id="story-body"></p>
       </div>

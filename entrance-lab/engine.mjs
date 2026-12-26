@@ -120,3 +120,89 @@ export class Gate{
     }
   }
 }
+
+// Local preference only. The preview and the QA arrival share two cues, never
+// the account, first-visit marker, WebGL mixer or any authentication request.
+const soundKey='uniz.entrance.effects.v1';
+const cues=new Map([['fridge','FridgeKnock.wav'],['arrival','SnowGust.wav']]);
+
+export class OpeningEffects{
+  constructor(local,env=globalThis){
+    this.env=env;
+    this.local=local;
+    this.buffers=new Map();
+    this.enabled=false;
+    try{this.enabled=local?.getItem(soundKey)==='on';}catch{}
+  }
+  setEnabled(value){
+    this.enabled=value===true;
+    if(!this.enabled)this.stop();
+    try{this.local?.setItem(soundKey,this.enabled?'on':'off');}catch{}
+  }
+  // Unlock audio in the actual click, before any asynchronous profile check.
+  // Enabling the switch, opening a tab, restoring the page or repainting the
+  // current scene never calls this method. No sound files are prefetched.
+  arm(event){
+    if(!event?.isTrusted||!this.enabled||this.env.document.hidden)return null;
+    try{
+      const Audio=this.env.AudioContext||this.env.webkitAudioContext;
+      if(!Audio)return null;
+      if(!this.context||this.context.state==='closed')this.context=new Audio();
+      const ctx=this.context;
+      const ready=ctx.state==='running'?true:ctx.resume().then(()=>true,()=>false);
+      return {ctx,ready,at:this.env.performance.now(),used:false};
+    }catch{return null;}
+  }
+  stop(){
+    const request=this.active;
+    this.active=null;
+    if(!request)return;
+    request.controller.abort();
+    if(request.source){
+      request.source.onended=null;
+      try{request.source.stop();}catch{}
+      try{request.source.disconnect();}catch{}
+    }
+  }
+  async play(scene,gesture){
+    const file=cues.get(scene);
+    if(!file||!gesture||gesture.used||!this.enabled||this.env.document.hidden)return;
+    gesture.used=true;
+    if(this.env.performance.now()-gesture.at>3000)return;
+    this.stop();
+    let job;
+    try{
+      job={controller:new AbortController()};
+      this.active=job;
+      const ctx=gesture.ctx;
+      let buffer=this.buffers.get(file);
+      if(!buffer){
+        const response=await this.env.fetch(new URL('./sfx/'+file,import.meta.url),{
+          credentials:'omit',mode:'same-origin',redirect:'error',signal:job.controller.signal
+        });
+        if(!response.ok||this.active!==job)return;
+        const bytes=await response.arrayBuffer();
+        if(this.active!==job)return;
+        buffer=await ctx.decodeAudioData(bytes);
+        if(this.active!==job)return;
+        this.buffers.set(file,buffer);
+      }
+      if(!await gesture.ready||this.active!==job||!this.enabled||this.env.document.hidden||
+        ctx.state!=='running'||this.env.performance.now()-gesture.at>3000)return;
+      const source=ctx.createBufferSource();
+      job.source=source;
+      source.buffer=buffer;
+      source.connect(ctx.destination);
+      source.onended=()=>{
+        if(this.active===job)this.active=null;
+        source.disconnect();
+      };
+      source.start();
+    }catch{
+      // A blocked audio device or a missing WAV cannot delay the story.
+      if(job&&this.active===job)this.stop();
+    }finally{
+      if(job&&this.active===job&&!job.source)this.active=null;
+    }
+  }
+}

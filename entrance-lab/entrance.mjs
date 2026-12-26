@@ -1,5 +1,5 @@
 import {art,members,scenes,words} from './content.mjs';
-import {allowed,Gate,URLS,Visit} from './engine.mjs';
+import {allowed,Gate,OpeningEffects,URLS,Visit} from './engine.mjs';
 
 const el=id=>document.getElementById(id);
 if(allowed(location,window.top===window)){
@@ -12,6 +12,14 @@ function start(){
   const storage=key=>{try{return window[key];}catch{return null;}};
   const media=matchMedia('(prefers-reduced-motion: reduce)');
   const visit=new Visit(storage('localStorage'),storage('sessionStorage'),navigator.language,media.matches);
+  const effects=new OpeningEffects(storage('localStorage'));
+  const switches=[el('opening-sfx'),el('story-sfx')];
+  const syncEffects=()=>switches.forEach(input=>{input.checked=effects.enabled;});
+  for(const input of switches)input.addEventListener('change',event=>{
+    if(event.isTrusted)effects.setEnabled(input.checked);
+    syncEffects();
+  });
+  syncEffects();
   const gate=new Gate((url,options)=>fetch(url,options),visit.tab,window.crypto,()=>!document.hidden);
   const app=el('app'),dialog=el('story');
   let screen=null,owner=null,anchor=null,leaving=false,frame=0;
@@ -151,6 +159,7 @@ function start(){
     return true;
   }
   function close(){
+    effects.stop();
     gate.stop();
     screen=owner=null;
     dialog.close();
@@ -165,6 +174,7 @@ function start(){
   function go(destination){
     if(leaving||document.hidden||!Object.values(URLS).includes(destination))return;
     leaving=true;
+    effects.stop();
     gate.stop();
     owner=null;
     location.assign(destination);
@@ -178,9 +188,11 @@ function start(){
       return b;
     }));
   }
-  function present(kind,index=0){
+  function present(kind,index=0,gesture=null){
+    effects.stop();
     screen={kind,index};
     render(true);
+    if(kind==='preview'||kind==='arrive')void effects.play(scenes[index][0],gesture);
   }
   function render(moveFocus){
     const {kind,index}=screen;
@@ -192,6 +204,7 @@ function start(){
     el('mode').textContent=t(story?kind==='preview'?'preview':'arrive':kind==='home'?'arrive':'auth');
     el('change-language').textContent=lang()?'한국어':'English';
     el('story-art').hidden=true;
+    el('scene-tools').hidden=!story;
     el('counter').textContent='';
     el('story-title').textContent=t(kind);
     el('story-body').textContent=t('local');
@@ -223,7 +236,7 @@ function start(){
     }
   }
 
-  async function verify(purpose){
+  async function verify(purpose,gesture=null){
     if(gate.active||leaving||document.hidden)return;
     if(purpose==='enter')owner=null;
     present(purpose==='launch'?'checking':'loading');
@@ -239,7 +252,7 @@ function start(){
     owner=result.key;
     if(purpose==='launch'){go(URLS.unity);return;}
     if(purpose==='finish')visit.finish(owner);
-    present(visit.arrived(owner)?'home':'arrive');
+    present(visit.arrived(owner)?'home':'arrive',0,gesture);
   }
   app.addEventListener('click',event=>{
     const button=event.target.closest('button');
@@ -252,15 +265,15 @@ function start(){
       if(gate.active)return;
       const {kind,index}=screen;
       if(kind==='preview'||kind==='arrive'){
-        if(action==='next'&&index+1<scenes.length)present(kind,index+1);
-        if(action==='prev'&&index>0)present(kind,index-1);
+        if(action==='next'&&index+1<scenes.length)present(kind,index+1,effects.arm(event));
+        if(action==='prev'&&index>0)present(kind,index-1,effects.arm(event));
         if(action==='skip'||action==='finish'){
           if(kind==='preview')close();
           else verify('finish');
         }
       }else if(action==='launch'&&owner&&(kind==='home'||kind==='missingBuild'))verify('launch');
       else if(action==='account')go(URLS.entry);
-      else if(action==='retry')verify('enter');
+      else if(action==='retry')verify('enter',effects.arm(event));
       return;
     }
     if(dialog.contains(button))return;
@@ -274,10 +287,10 @@ function start(){
     }else if(action==='preview'&&open(button)){
       visit.previewed=true;visit.remember(visit.y);
       document.querySelectorAll('[data-text=preview]').forEach(node=>node.textContent=t('again'));
-      present('preview');
+      present('preview',0,effects.arm(event));
     }else if(action==='enter'&&open(button)){
       visit.language(visit.locale);
-      verify('enter');
+      verify('enter',effects.arm(event));
     }
   });
 
@@ -288,6 +301,7 @@ function start(){
     frame=requestAnimationFrame(remember);
   },{passive:true});
   function suspend(){
+    effects.stop();
     if(screen)close();else remember();
     gate.stop();owner=null;
   }
@@ -296,6 +310,7 @@ function start(){
   });
   window.addEventListener('pagehide',suspend);
   window.addEventListener('pageshow',event=>{
+    syncEffects();
     if(event.persisted){
       leaving=false;
       refresh();

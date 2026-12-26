@@ -52,6 +52,7 @@ export const art = {
   room:['opening-wonder-v6.webp','조용해진 거실에 남은 벼리','Byuri in the quiet living room']
 };
 export const words = {
+  sounds:['오프닝 효과음','Opening sounds'],
   title:['유니즈 월드 · 첫 만남','UNIZ WORLD · First meeting'],
   brand:['로컬 검수','Local preview'],lang:['언어 선택','Language'],motion:['움직임 줄이기','Reduce motion'],
   jump:['차원문으로','To the portal'],intro:['첫 장면','The beginning'],

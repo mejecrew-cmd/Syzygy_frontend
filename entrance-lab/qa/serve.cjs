@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const {options,root,verifiedArt}=require('./prepare-art.cjs');
 const sizes={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8',
-  js:'text/javascript; charset=utf-8',webp:'image/webp',json:'application/json'};
+  js:'text/javascript; charset=utf-8',webp:'image/webp',wav:'audio/wav',json:'application/json'};
 const auth=label=>label==='A'||label==='B'?{provider:'qa',_id:(label==='A'?'1':'2').repeat(24),deactivated:false}:null;
 
 function preview({profile='guest',art,entry}={}){
@@ -15,6 +15,8 @@ function preview({profile='guest',art,entry}={}){
   for(const file of ['index.html','entrance.css','entrance.mjs','engine.mjs','content.mjs'])
     files.set('/entrance-lab/'+(file==='index.html'?'':file),path.join(content,file));
   files.set('/entrance-lab/index.html',files.get('/entrance-lab/'));
+  for(const file of ['FridgeKnock.wav','SnowGust.wav'])
+    files.set('/entrance-lab/sfx/'+file,path.join(content,'sfx',file));
   for(const file of ['index.html','entry.css','entry.js'])
     files.set('/entry-lab/'+(file==='index.html'?'':file),path.join(rehearsal,file));
 
