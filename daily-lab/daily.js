@@ -194,7 +194,9 @@ function forget(){
     changed();checked=-1;account=null;unconfirmed=null;state=null;agenda=null;
     opened.clear();current='';owner='';selected=null;draft='';preview='';plot=1;page='garden';
     chosenDay='';showDates=false;drag=null;lastFocus=null;makeupDialog=null;shopWaiting=false;
+    pendingClaims=null;rewardDialog=null;changedRewards.clear();
     book=null;bookView=null;
+    sheet.querySelector('.diamond-help')?.remove();
     catalog.clear();material.clear();steps.clear();pictures=null;unavailable.clear();
     clearTimeout(timer);$('#toast').textContent='';$('#sheet-body').textContent='';
 }
@@ -318,6 +320,7 @@ function fail(status){
     cancelAgendaTimer();
     blocked=true;checked=-1;drag=null;
     if(status==='AUTH'||status==='BLOCKED')forget();
+    sheet.querySelector('.diamond-help')?.close();
     if(sheet.open)sheet.close();
     app.removeAttribute('data-revision');app.removeAttribute('data-screen');
     $('#count').textContent='';$('#revision').textContent='';
@@ -424,6 +427,7 @@ async function run(action='',args={},automatic=false){
             catch(reload){fail(reload.message);}
         }finally{
             lock(false);
+            if(!blocked&&pendingClaims)showClaimResult();
             if(restore)restore();
             else if(!hidden&&focus&&!sheet.open)[...document.querySelectorAll('button[data-action]')].find(el=>el.dataset.action===focus&&el.dataset.value===value&&!el.disabled)?.focus({preventScroll:true});
         }
@@ -721,26 +725,24 @@ function scheduleAgenda(received){
     }
     agendaTimer=setTimeout(refresh,Math.max(250,next-state.serverTime-(performance.now()-received)+30));
 }
-// A claim button's index can change when another device claims a reward.
+// Match each entry and its section even when another device has claimed a reward.
 function keepAgendaPosition(){
     const active=document.activeElement, {action,value}=active.dataset;
     const inGrid=!!active.closest('.dates-grid'), session=account;
-    const entitlement=action==='pay'?JSON.stringify(claimList()[Number(value)]):null;
     const details=[...app.querySelectorAll('details')].map(d=>({
-        periods:!!d.closest('.periods'),open:d.open,scroll:d.scrollTop,focused:d.querySelector('summary')===active
+        group:d.dataset.rewards,open:d.open,scroll:d.scrollTop,focused:d.querySelector('summary')===active
     }));
     const left=window.scrollX,top=window.scrollY;
     return ()=>{
         if(hidden||blocked||sheet.open||page!=='day'||session!==account)return;
         for(const d of app.querySelectorAll('details')){
-            const old=details.find(x=>x.periods===!!d.closest('.periods'));
+            const old=details.find(x=>x.group===d.dataset.rewards);
             if(old){d.open=old.open;d.scrollTop=old.scroll;}
             if(old?.focused)d.querySelector('summary')?.focus({preventScroll:true});
         }
         if(action){
-            const wanted=action==='pay'?String(claimList().findIndex(c=>JSON.stringify(c)===entitlement)):value;
             [...document.querySelectorAll('button[data-action]')].find(el=>!el.disabled&&
-                el.dataset.action===action&&el.dataset.value===wanted&&!!el.closest('.dates-grid')===inGrid)?.focus({preventScroll:true});
+                el.dataset.action===action&&el.dataset.value===value&&!!el.closest('.dates-grid')===inGrid)?.focus({preventScroll:true});
         }
         window.scrollTo({left,top,behavior:'instant'});
     };
@@ -754,22 +756,151 @@ async function loadAgenda(received){
     if(!Array.isArray(wake.results)||!Array.isArray(sleep.pending)||
         !Array.isArray(rewards.stamps)||!Array.isArray(rewards.boxes)||!Array.isArray(rewards.fullDays))throw new Error('OFFLINE');
     checkAttendance(rewards);
-    agenda={wake,sleep,rewards,day};
+    const records=rewardRecords(rewards);
+    for(const key of changedRewards)if(!records.get(key)?.ready)changedRewards.delete(key);
+    for(const old of pendingClaims?.entries??[]){
+        const key=rewardKey(old.cmd), current=records.get(key);
+        if(current?.ready&&current.row.amount!==old.row.amount)changedRewards.add(key);
+    }
+    agenda={wake,sleep,rewards,day,records};
     scheduleAgenda(received);
     return true;
 }
+// A receipt identifies a server entitlement. Never reuse a list index after
+// a refresh or round rollover, or use the wallet delta as proof of a grant.
+let rewardDialog=null, pendingClaims=null;
+const changedRewards=new Set();
+const rewardKey=cmd=>JSON.stringify(cmd);
+function rewardRecords(r){
+    const entries=new Map();
+    function add(cmd,row,label,ready=true){
+        if(!Number.isSafeInteger(row.amount)||row.amount<=0)throw new Error('OFFLINE');
+        entries.set(rewardKey(cmd),{cmd,row,label,ready:row.claimedAt==null&&ready});
+    }
+    for(const x of r.stamps)add({action:'stamp',day:x.day,slot:x.slot},x,x.day+' · '+dayLabels[x.slot]);
+    for(const x of r.fullDays)add({action:'five',day:x.day},x,x.day+' · 다섯 칸');
+    for(const x of r.periods??[])add({action:'period',periodDays:x.periodDays,round:x.round},x,
+        x.periodDays+'일 · '+x.round+'회차',x.ready===true);
+    for(const x of r.boxes)add({action:'sun',cycle:x.cycle,threshold:x.threshold},x,
+        '아침해 '+x.cycle+'회차 · 태양 '+x.threshold+'개',x.ready===true);
+    return entries;
+}
 function claimList(){
-    const {rewards:r}=agenda;
-    return [
-        ...r.stamps.filter(x=>x.claimedAt==null).map(x=>({action:'stamp',day:x.day,slot:x.slot})),
-        ...r.fullDays.filter(x=>x.claimedAt==null).map(x=>({action:'five',day:x.day})),
-        ...(r.periods??[]).filter(x=>x.ready).map(x=>({action:'period',periodDays:x.periodDays,round:x.round})),
-        ...r.boxes.filter(x=>x.ready).map(x=>({action:'sun',cycle:x.cycle,threshold:x.threshold}))
-    ];
+    return [...agenda.records.values()].filter(x=>x.ready).map(x=>x.cmd);
+}
+function batchClaims(){
+    return claimList().filter(cmd=>!changedRewards.has(rewardKey(cmd)));
 }
 function claimButton(label,cmd,active){
-    const i=claimList().findIndex(x=>JSON.stringify(x)===JSON.stringify(cmd));
-    return button('pay',label,i,active&&i>=0?'primary':'',active&&i>=0);
+    const key=rewardKey(cmd), item=agenda.records.get(key);
+    if(!item)return button('pay',label,'','',false);
+    const ready=active&&item.ready;
+    return button(ready?'pay':'rewardInfo',label,key,ready?'primary':'reward-info',true,
+        'aria-label="'+esc(item.label+' · '+label+' · 보상 상세')+'"');
+}
+function sunPanel(r){
+    const current=r.boxes.filter(x=>x.cycle===r.cycle).sort((a,b)=>a.threshold-b.threshold);
+    const earlier=r.boxes.filter(x=>x.cycle<r.cycle&&x.ready&&x.claimedAt==null);
+    const next=current.find(x=>x.threshold>r.gauge);
+    const hint=next?'다음 상자까지 태양 '+(next.threshold-r.gauge)+'개':'20개 상자를 받으면 남은 태양이 다음 회차로 넘어가요.';
+    const boxes=current.map(x=>{
+        const item=agenda.records.get(rewardKey({action:'sun',cycle:x.cycle,threshold:x.threshold}));
+        const state=item.ready?'ready':x.claimedAt!=null?'claimed':'locked';
+        const label={ready:'수령 가능',claimed:'수령 완료',locked:'잠김'}[state];
+        return button(item.ready?'pay':'rewardInfo','<strong>'+x.threshold+'개</strong><span>'+x.amount+'D</span><small>'+label+'</small>',
+            rewardKey(item.cmd),'sun-box '+state,true,'aria-label="'+esc(item.label+' · '+x.amount+'D · '+label+' · 보상 상세')+'"');
+    }).join('');
+    const old=earlier.map(x=>'<div class="row line"><span>'+x.cycle+'회차 · 태양 '+x.threshold+'개</span>'+
+        claimButton(x.amount+'D 받기',{action:'sun',cycle:x.cycle,threshold:x.threshold},true)+'</div>').join('');
+    return '<div class="feature">'+icon('sun')+'<div><small>아침해 · '+r.cycle+'회차 · 누적 '+r.suns+'개</small>'+
+        '<h3>태양 '+r.gauge+' / 20</h3><p>'+hint+'</p></div></div>'+
+        '<progress aria-label="아침해" max="20" value="'+r.gauge+'"></progress>'+
+        '<div role="group" aria-label="이번 회차 상자" class="sun-grid">'+boxes+'</div>'+
+        (old?'<details data-rewards="sun"><summary>지난 회차 미수령 상자 '+earlier.length+'개</summary>'+old+'</details>':'');
+}
+function rewardHistory(){
+    const claimed=[...agenda.records.values()].filter(x=>x.row.claimedAt!=null).sort((a,b)=>b.row.claimedAt-a.row.claimedAt);
+    if(!claimed.length)return '';
+    return '<details data-rewards="received"><summary>수령 내역 '+claimed.length+'건</summary>'+
+        '<small>일과와 기간 보상, 이번 회차 아침해 상자를 보여 드려요.</small>'+
+        claimed.map(x=>'<div class="row line"><span>'+esc(x.label)+'</span>'+
+            button('rewardInfo',x.row.amount+'D',rewardKey(x.cmd),'reward-info',true,
+                'aria-label="'+esc(x.label+' · '+x.row.amount+'D 수령 내역')+'"')+'</div>').join('')+'</details>';
+}
+function diamond(amount){
+    return button('diamond','<span aria-hidden="true">◆</span> 다이아 '+esc(amount)+'개',amount,'diamond',true,'aria-haspopup="dialog"');
+}
+function diamondInfo(amount){
+    if(!sheet.open||!rewardDialog||sheet.querySelector('.diamond-help'))return;
+    const help=document.createElement('dialog');
+    help.className='diamond-help';
+    help.setAttribute('aria-labelledby','diamond-title');
+    help.innerHTML='<h2 id="diamond-title">다이아 '+esc(amount)+'개</h2>'+
+        '<p>게임에서 사용하는 재화예요. 받은 수량은 지갑 내역에서 확인할 수 있어요.</p>'+
+        button('dismissDiamond','닫기','','primary full');
+    sheet.append(help);
+    help.addEventListener('close',()=>help.remove(),{once:true});
+    help.showModal();
+}
+function showReward(item){
+    if(!item||!agenda)return;
+    const {row:x,cmd}=item, claimed=x.claimedAt!=null;
+    const info=cmd.action==='period'?'누적 '+Math.min(agenda.rewards.fullDayCount,x.threshold)+' / '+x.threshold+'일':
+        cmd.action==='sun'?'태양 '+(x.cycle===agenda.rewards.cycle?agenda.rewards.gauge:20)+' / 20개':
+        cmd.action==='five'?'하루 출석 5 / 5칸':'활동 시작 도장';
+    const status=claimed?'수령 완료':item.ready?'수령 가능':'미달성';
+    const date=claimed?'<small>수령 시각 · '+esc(new Date(x.claimedAt).toLocaleString('ko-KR'))+' (기기 시간)</small>':'';
+    rewardDialog={commands:item.ready?[cmd]:[]};
+    popup('보상 상세','<div class="reward-detail"><strong>'+esc(item.label)+'</strong><p>'+esc(info)+' · '+status+'</p>'+
+        (changedRewards.has(rewardKey(cmd))?'<small>보상 변경 · 새 수량을 확인해 주세요.</small>':'')+
+        date+diamond(x.amount)+button('collect','보상 받기','','primary',item.ready)+'</div>');
+}
+function beginClaims(commands){
+    const entries=commands.map(cmd=>agenda.records.get(rewardKey(cmd)));
+    if(!entries.length||entries.some(x=>!x?.ready))return false;
+    if(sheet.open)sheet.close();
+    pendingClaims={entries,attempted:0,restore:keepAgendaPosition(),session:account};
+    return true;
+}
+function showClaimResult(){
+    if(!pendingClaims||hidden||blocked||page!=='day'||pendingClaims.session!==account)return;
+    const {entries,attempted,restore}=pendingClaims;
+    pendingClaims=null;
+    restore();
+    const taken=[],left=[],retry=[],revised=[];
+    let confirmedAmount=0;
+    const r=agenda.rewards;
+    const completeCycle=[5,10,15,20].every(t=>r.boxes.some(x=>x.cycle===r.cycle&&x.threshold===t));
+    entries.forEach((prior,i)=>{
+        const {cmd,label}=prior, item=agenda.records.get(rewardKey(cmd));
+        // The server retains *all* unclaimed previous boxes but drops claimed
+        // boxes from previous cycles, including the 20 that moved the gauge.
+        const rolled=!item&&cmd.action==='sun'&&cmd.cycle<r.cycle&&completeCycle;
+        if(item&&item.row.amount!==prior.row.amount){
+            const action=item.row.claimedAt!=null?'서버 수령 확인':item.ready?'새 수량을 확인하고 직접 선택해 주세요.':'현재 받을 수 없어요.';
+            revised.push('<li><b>'+esc(label)+'</b><small>'+prior.row.amount+'D → '+item.row.amount+'D · '+action+'</small></li>');
+        }else if(rolled||item?.row.claimedAt!=null){
+            const amount=(item??prior).row.amount;
+            confirmedAmount+=amount;
+            taken.push('<li><b>'+esc(label)+'</b>'+diamond(amount)+'</li>');
+        }else{
+            if(item?.ready)retry.push(cmd);
+            const reason=!item?.ready?'상태 확인 필요':i<attempted?'미수령':'요청 전';
+            left.push('<li><b>'+esc(label)+'</b><small>'+reason+'</small></li>');
+        }
+    });
+    const title=revised.length?'보상 변경 확인':left.length?(taken.length?'일부만 받았어요':'수령 결과 확인'):'수령을 확인했어요';
+    const group=(id,label,rows)=>rows.length?'<section data-result="'+id+'"><h3>'+label+' '+rows.length+'건'+(id==='taken'?' · '+confirmedAmount+'D':'')+'</h3><ul>'+rows.join('')+'</ul></section>':'';
+    rewardDialog={commands:retry};
+    popup(title,'<div class="reward-detail"><small>서버에서 확인한 결과예요. 같은 보상은 한 번만 지급돼요.</small>'+
+        '<div class="reward-results" tabindex="0" role="region" aria-label="항목별 수령 결과">'+
+        group('revised','보상 변경',revised)+group('taken','수령 확인',taken)+group('left','남은 항목',left)+'</div><div class="actions">'+
+        button('dismiss','확인')+(retry.length?button('collect','다시 받기 · '+retry.length,'','primary'):'')+'</div></div>');
+    const first=rewardKey(entries[0].cmd);
+    lastFocus=[...app.querySelectorAll('[data-action=rewardInfo],[data-action=pay]')]
+        .find(el=>el.dataset.value===first&&el.getClientRects().length)||
+        app.querySelector('[data-action=payAll]:enabled')||app.querySelector('[data-action=dates]');
+    sheet.scrollTop=0;
 }
 // Calendar navigation never changes the activity day supplied by the account.
 let chosenDay='', showDates=false;
@@ -942,7 +1073,7 @@ function periodsPanel(r){
         <small>${x.ready?'누적 '+x.threshold+'일 달성':(x.threshold-r.fullDayCount)+'일 더 필요해요'}</small></div>
         ${claimButton(x.amount+(x.ready?'D 받기':'D 잠김'),{action:'period',periodDays:x.periodDays,round:x.round},x.ready)}</div>`).join('');
     return `<section class="panel work periods"><div class="row"><h3>기간 보상</h3><span class="tag">누적 ${r.fullDayCount}일</span></div>
-      <div>${rows}</div>${past.length?`<details><summary>받은 기간 보상 ${past.length}건</summary>${past.map(x=>`<p>${x.periodDays}일 · ${x.round}회차　${x.amount}D 수령</p>`).join('')}</details>`:''}</section>`;
+      <div>${rows}</div>${past.length?`<details data-rewards="periods"><summary>받은 기간 보상 ${past.length}건</summary>${past.map(x=>`<p>${x.periodDays}일 · ${x.round}회차　${x.amount}D 수령</p>`).join('')}</details>`:''}</section>`;
 }
 function dayPanel(){
     if(!agenda)return '<section class="panel">일과를 다시 확인해 주세요.</section>';
@@ -973,10 +1104,6 @@ function dayPanel(){
         `<div class="row line"><span>${esc(x.day)} · ${esc(dayLabels[x.slot])}</span>${claimButton(x.amount+'D 받기',{action:'stamp',day:x.day,slot:x.slot},true)}</div>`).join('')+
         r.fullDays.filter(x=>x.day!==day&&x.claimedAt==null).map(x=>
         `<div class="row line"><span>${esc(x.day)} · 다섯 칸</span>${claimButton(x.amount+'D 받기',{action:'five',day:x.day},true)}</div>`).join('');
-    const boxes=r.boxes.map(x=>`<div class="row line"><div>${x.cycle===r.cycle?'':esc(x.cycle)+'회차 · '}태양 ${x.threshold}개</div>
-       ${claimButton(x.claimedAt!=null?'받음':x.ready?x.amount+'D 받기':x.amount+'D 잠김',{action:'sun',cycle:x.cycle,threshold:x.threshold},x.ready)}</div>`).join('');
-    const next=r.boxes.find(x=>x.cycle===r.cycle&&x.threshold>r.gauge);
-    const missing=next?('다음 상자까지 태양 '+(next.threshold-r.gauge)+'개'):'20개 상자를 열면 다음 회차가 시작돼요.';
     const nights=sleep.pending.map(x=>`<div class="row line"><div><strong>잠자리 준비</strong><small>${esc(x.day)} · 읽기와 별개예요.</small></div>${button('sleepClose','함께 잠들기',x.day,'primary')}</div>`).join('');
     const doors=wake.day===day&&wake.entered?`<section class="panel work"><h3>기상 · ${wake.results.length}/5명</h3>
         <p>5초 동안 토닥여서 마지막 순간에 하트를 초록 구간에 맞춰 주세요.</p>
@@ -992,10 +1119,10 @@ function dayPanel(){
        <small>활동을 시작하면 도장을 찍고, 완료하면 태양을 모아요.</small>
        ${button('dates',showDates?'달력 접기':'출석 달력 보기','','full')}
        </section>${showDates?calendarPanel():''}${doors}</div>
-       <div class="stack"><section class="panel work"><div class="feature">${icon('sun')}<div><small>아침해 · ${r.cycle}회차</small><h3>태양 ${r.gauge} / 20</h3><p>${missing}</p></div></div>
-       <progress aria-label="아침해" max="20" value="${r.gauge}"></progress>
-       <div>${boxes}</div>${others?'<details><summary>지난 보상</summary>'+others+'</details>':''}
-       ${button('payAll','현재 받을 수 있는 보상 모두 받기 · '+claimList().length,'','primary full',claimList().length>0)}
+       <div class="stack"><section class="panel work sunshine">${sunPanel(r)}
+       ${others?'<details data-rewards="day"><summary>지난 미수령 보상</summary>'+others+'</details>':''}${rewardHistory()}
+       ${changedRewards.size?'<small>보상 수량이 바뀐 '+changedRewards.size+'건은 상세에서 직접 선택해 주세요.</small>':''}
+       ${button('payAll','보상 모두 받기 · '+batchClaims().length+'건','','primary full',batchClaims().length>0)}
        <small>수령 요청 후 서버 기록을 다시 확인해요. 새로 열린 상자는 다음에 받을 수 있어요.</small></section>${periodsPanel(r)}</div></div>`;
 }
 // Only this tab keeps taps. Send elapsed milliseconds, never a locally awarded score.
@@ -1051,13 +1178,23 @@ function wakeGame(view,id){
 }
 async function doDay(route,commands){
     if(busy||hidden||blocked||unconfirmed||!agenda||!commands.length||commands.includes(undefined))return;
+    if(route==='rewards'&&!beginClaims(commands))return;
     lock(true);
     const cmd=commands[0];
     pending=(async()=>{
         let err='';
         try{
+            // The server returns the complete updated view on each claim. Recheck
+            // the first quote, then compare each successive offer before posting.
+            let latest=route==='rewards'?rewardRecords(await request(null,'/daily/rewards',true)):null;
             for(const body of commands){
-                await request(body,'/daily/'+route);
+                if(latest){
+                    const current=latest.get(rewardKey(body)), previous=pendingClaims.entries[pendingClaims.attempted];
+                    if(!current?.ready||current.row.amount!==previous.row.amount)break;
+                    pendingClaims.attempted++;
+                }
+                const updated=await request(body,'/daily/'+route);
+                if(latest)latest=rewardRecords(updated);
             }
         }catch(e){err=e.message;}
         try{
@@ -1066,8 +1203,8 @@ async function doDay(route,commands){
             await sync();
             if(hidden)return;
             render();
+            if(route==='rewards')return; // Show the reconciled ledger once controls are active.
             if(err)toast(message[err]??'서버 기록을 다시 불러왔어요. 남은 항목을 확인해 주세요.');
-            else if(route==='rewards')toast('수령 기록을 확인했어요.');
             else if(cmd.action==='finish'){
                 const r=agenda.wake.results.find(v=>v.attemptId===cmd.attemptId);
                 if(r)popup(who(r.ae)+' 기상',`<div class="feature">${member(r.ae)}<div><h3>${r.success?'성공!':'잠에서 깼어요.'}</h3>
@@ -1076,6 +1213,7 @@ async function doDay(route,commands){
         }catch(e){fail(e.message);}
         finally{
             lock(false);
+            if(route==='rewards')showClaimResult();
             if(!blocked&&state&&cmd.action==='start'&&hidden&&agenda?.wake?.pending?.requestId===cmd.requestId)request({action:'leave',day:cmd.day,attemptId:agenda.wake.pending.attemptId},'/daily/wake').catch(()=>{});
             if(!blocked&&state&&!hidden&&cmd.action==='start'&&agenda?.wake?.pending?.requestId===cmd.requestId)wakeGame(agenda.wake,cmd.requestId);
         }
@@ -1252,7 +1390,12 @@ function act(el) {
         break;
     case 'chooseDay':
         chosenDay=v;render();app.querySelector('.dates button[aria-pressed=true]')?.focus({preventScroll:true});break;
-    case 'pay':return doDay('rewards',[claimList()[Number(v)]]);
+    case 'diamond':return diamondInfo(v);
+    case 'dismissDiamond':return sheet.querySelector('.diamond-help')?.close();
+    case 'pay':case 'rewardInfo':return showReward(agenda?.records.get(v));
+    case 'collect':
+        if(sheet.open&&rewardDialog?.commands.length)return doDay('rewards',rewardDialog.commands);
+        break;
     case 'makeup':return reviewMakeup(v);
     case 'fill':if(makeupDialog?.enough)return reviewMakeup(makeupDialog.slot,makeupDialog);
         break;
@@ -1263,7 +1406,7 @@ function act(el) {
             return doDay('rewards',claims);
         }
         break;
-    case 'payAll':return doDay('rewards',claimList());
+    case 'payAll':return doDay('rewards',batchClaims());
     case 'plot':plotAt(v);speak();break;
     case 'preview':preview=v;plotAt(plot);break;
     case 'target':draft=v;render();$('#recipe').focus();break;
@@ -1369,7 +1512,7 @@ app.addEventListener('click',e=>{if(clickedAfterDrag){clickedAfterDrag=false;e.p
 sheet.addEventListener('cancel',e=>{if(busy&&makeupDialog)e.preventDefault();});
 sheet.addEventListener('close',()=>{
     if(sheet.open)return;
-    makeupDialog=null;
+    makeupDialog=null;rewardDialog=null;
     concealBook();
     bookView=null;
     lastFocus?.focus?.({preventScroll:true});

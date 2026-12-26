@@ -204,6 +204,38 @@ dialog:has(.makeup-note) #sheet-title:focus{outline:none}
 @media(max-width:355px){dialog:has(.makeup-note) #sheet-body{padding:13px}dialog:has(.makeup-note) .row button{flex-shrink:0}}
 .day summary{cursor:pointer;padding:.7rem 0;font-weight:bold}
 .day details[open]{max-height:280px;overflow:auto}
+.sun-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.sun-box{display:grid;padding:10px 0 8px;grid-template-rows:auto auto auto;gap:4px;text-align:center;justify-items:center;background:#edf0f6}
+.sun-box strong{font-size:1.05rem}
+.sun-box span{font-size:.9rem}
+.sun-box small{font-size:.74rem;color:var(--ink)}
+.sun-box.ready{background:var(--gold);border:2px solid var(--ink);box-shadow:0 3px 0 var(--ink)}
+.sun-box.claimed{background:#c6f1e2}
+.reward-info{background:#edf0f6}
+.sunshine .row button{flex-shrink:0}
+.sunshine details[open]{overscroll-behavior:contain}
+.sunshine summary{cursor:pointer;padding-block:.7rem;font-weight:bold}
+.sunshine summary:focus-visible{outline:2px solid #315aae;outline-offset:-2px}
+.reward-detail{display:grid;gap:12px;min-width:0}
+.reward-detail .actions button{flex:1 0 auto}
+.reward-detail .actions{flex-wrap:wrap}
+.reward-results{max-height:45dvh;overflow:auto;overscroll-behavior:contain;padding:3px}
+.reward-results ul{list-style:none;padding:0}
+.reward-results li{display:flex;align-items:baseline;justify-content:space-between;gap:5px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--border);font-size:.9rem}
+.reward-results [data-result=left]{margin-top:15px}
+.reward-results [data-result=left] small{color:#8a3e10}
+.diamond{background:var(--paper);border-radius:12px;padding:.55rem .7rem;font-size:.87rem}
+.diamond span{color:#3754a0}
+.diamond-help{max-width:min(330px,84vw);padding:20px}
+.diamond-help p{margin-top:12px}
+dialog:has(.reward-detail){overscroll-behavior:contain}
+@media(max-width:355px){
+ .sun-grid{gap:4px}.sun-box strong{font-size:.94rem}.sun-box small{font-size:.68rem}
+ .sunshine .row{gap:5px;font-size:.87rem}.sunshine .row button{font-size:.87rem;padding-inline:.55rem}
+ dialog:has(.reward-detail) #sheet-body{padding:12px}
+ dialog:has(.reward-detail) .row button{flex-shrink:0}
+ .reward-detail{gap:8px}
+}
 @media(max-width:355px){.dates-grid,.badges{gap:2px}.dates .row button{font-size:.82rem;padding-inline:.48rem}.badges>span{font-size:.72rem}}
 
 .review{font-size:.81rem;font-weight:bold;color:#604414;margin:-4px 0 12px}
