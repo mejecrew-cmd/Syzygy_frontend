@@ -193,7 +193,7 @@ function forget(){
     cancelAgendaTimer();
     changed();checked=-1;account=null;unconfirmed=null;state=null;agenda=null;
     opened.clear();current='';owner='';selected=null;draft='';preview='';plot=1;page='garden';
-    chosenDay='';showDates=false;drag=null;lastFocus=null;
+    chosenDay='';showDates=false;drag=null;lastFocus=null;makeupDialog=null;shopWaiting=false;
     book=null;bookView=null;
     catalog.clear();material.clear();steps.clear();pictures=null;unavailable.clear();
     clearTimeout(timer);$('#toast').textContent='';$('#sheet-body').textContent='';
@@ -484,7 +484,8 @@ for(const event of ['online','offline','blur','focus','storage'])window.addEvent
 document.addEventListener('visibilitychange',()=>{
     if(!document.hidden){
         changed();
-        if(!hidden&&!sheet.open&&!busy&&state&&!blocked)run();
+        if(shopWaiting)returnFromShop();
+        else if(!hidden&&!sheet.open&&!busy&&state&&!blocked)run();
     }
 });
 // A visible second window does not always receive a visibility event. No
@@ -752,6 +753,7 @@ async function loadAgenda(received){
     if(sleep.day!==day)return false;
     if(!Array.isArray(wake.results)||!Array.isArray(sleep.pending)||
         !Array.isArray(rewards.stamps)||!Array.isArray(rewards.boxes)||!Array.isArray(rewards.fullDays))throw new Error('OFFLINE');
+    checkAttendance(rewards);
     agenda={wake,sleep,rewards,day};
     scheduleAgenda(received);
     return true;
@@ -771,6 +773,126 @@ function claimButton(label,cmd,active){
 }
 // Calendar navigation never changes the activity day supplied by the account.
 let chosenDay='', showDates=false;
+// A makeup is an attendance mark, never a claimable activity. Only the server
+// determines eligibility, wallet movement and newly unlocked rewards.
+let makeupDialog=null, shopWaiting=false;
+function validDay(value){
+    return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&
+        Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
+}
+function checkAttendance(r){
+    if(r.makeupOffer!=null){
+        const o=r.makeupOffer;
+        if(o.account!==account.id)throw new Error('AUTH');
+        if(!validDay(o.today)||!validDay(o.firstDay)||o.firstDay>o.today||o.cost!==3||
+            ![o.revision,o.free,o.paid,o.free+o.paid].every(n=>Number.isSafeInteger(n)&&n>=0)||
+            !Array.isArray(r.makeups))throw new Error('OFFLINE');
+    }
+    if(r.makeups!=null&&(!Array.isArray(r.makeups)||r.makeups.some(m=>
+        !validDay(m?.day)||!Object.hasOwn(dayLabels,m.slot)||m.cost!==3||
+        ![m.paid,m.free,m.unlocked].every(n=>Number.isSafeInteger(n)&&n>=0)||m.free+m.paid!==m.cost)))throw new Error('OFFLINE');
+}
+function canFill(r,day,slot){
+    const o=r.makeupOffer;
+    const matches=x=>x.day===day&&x.slot===slot;
+    return o&&day>=o.firstDay&&day<o.today&&Object.hasOwn(dayLabels,slot)&&
+        !r.stamps.some(matches)&&!r.makeups.some(matches);
+}
+function attendanceFocus(slot){
+    return app.querySelector('.badges [data-action=makeup][data-value="'+slot+'"]')||
+        app.querySelector('.dates-grid [aria-pressed=true]');
+}
+function makeupSheet(slot,title,body,dialog={}){
+    makeupDialog=dialog;
+    popup(title,'<div class="makeup-note"><b>'+chosenDay+' · '+dayLabels[slot]+'</b>'+body+'</div>');
+    lastFocus=attendanceFocus(slot);
+}
+function makeupQuote(slot,notice=''){
+    const r=agenda.rewards, offer=r.makeupOffer;
+    if(!canFill(r,chosenDay,slot)||notice==='DAILY_OCCUPIED'||notice==='DAILY_INELIGIBLE'){
+        return makeupSheet(slot,'달력을 확인해 주세요',notice==='DAILY_OCCUPIED'?
+            '<p>이미 채워진 칸이에요. 추가로 차감하지 않았어요.</p>':'<p>지금은 이 칸을 채울 수 없어요.</p>');
+    }
+    const total=offer.paid+offer.free, enough=total>=offer.cost;
+    const info=(notice?'<p role="status">잔액이나 출석 정보가 바뀌었어요. 다시 확인해 주세요.</p>':'')+
+        '<div class="makeup-cost"><span>필요 '+offer.cost+'D</span><span>보유 '+total+'D</span></div>'+
+        '<small>유료 '+offer.paid+'D · 무료 '+offer.free+'D · 유료부터 사용해요.</small>'+
+        '<p>다섯 칸 완성과 누적 7·10·30일 보상에만 반영돼요.</p>'+
+        '<small>활동 보상 5D, 태양, 체력, 애정도, 카드와 음성은 지급되지 않아요.</small>';
+    const action=enough?button('fill',offer.cost+'D로 채우기','','primary'):
+        '<a id="makeup-shop" href="/wallet-lab/?shop=1#attendance" target="_blank" rel="noopener noreferrer">상점으로</a>';
+    const hint=enough?'채우면 '+(total-offer.cost)+'D가 남아요.':
+        '모의 상점이 새 탭에서 열려요. 돌아오면 잔액을 다시 확인해요. 자동으로 결제되지 않아요.';
+    makeupSheet(slot,enough?'빈칸을 채울까요?':(offer.cost-total)+'D가 부족해요',
+        info+'<small>'+hint+'</small><div class="actions">'+button('dismiss','취소')+action+'</div>',
+        {slot,offer,day:chosenDay,session:account,enough});
+}
+function makeupResult(cmd,receipt,prior){
+    const r=agenda.rewards;
+    const fresh=claimList().filter(c=>(c.action==='five'&&c.day===cmd.day||c.action==='period')&&
+        !prior.has(JSON.stringify(c)));
+    // Simultaneous claims on another device can change the ready list. Do not
+    // silently substitute an unrelated item for one from this transaction.
+    const claims=fresh.length===receipt.unlocked&&fresh.some(c=>c.action==='five')?fresh:[];
+    const label=c=>c.action==='five'?'다섯 칸':c.periodDays+'일 '+c.round+'회차';
+    const balance=r.makeupOffer;
+    const summary=claims.length?claims.map(label).join(' · ')+' 보상을 받을 수 있어요.':
+        receipt.unlocked?'현재 수령 가능한 보상을 일과에서 확인해 주세요.':'새로 열린 보상은 없어요.';
+    makeupSheet(cmd.slot,'빈칸을 채웠어요',
+        '<p>'+receipt.cost+'D 사용 · 유료 '+receipt.paid+'D / 무료 '+receipt.free+'D</p>'+
+        (balance?'<small>현재 잔액 '+(balance.paid+balance.free)+'D</small>':'')+
+        '<strong>새로 열린 보상 '+receipt.unlocked+'개</strong><p>'+summary+'</p>'+
+        (claims.length?button('fillClaim','보상 받기','','primary full'):button('dismiss','확인','','primary full')),{claims});
+}
+// A failed write can still have committed. Re-read the receipt ledger; never
+// automatically submit another debit, even after a session or date change.
+function reviewMakeup(slot,quote=null){
+    if(!showDates||page!=='day'||!agenda||!Object.hasOwn(dayLabels,slot))return;
+    if(quote&&(!sheet.open||!quote.enough||quote.session!==account||quote.day!==chosenDay))return;
+    const prior=new Set(claimList().map(c=>JSON.stringify(c)));
+    lock(true);
+    pending=(async()=>{
+        try{
+            let command,error;
+            if(quote){
+                await verifyAccount(quote.session);
+                if(hidden||!sheet.open||quote!==makeupDialog)return;
+                command={action:'makeup',day:chosenDay,slot,requestId:crypto.randomUUID(),offer:quote.offer};
+                try{await request(command,'/daily/rewards',true);}
+                catch(e){if(e.message==='AUTH')throw e;error=e.message;}
+            }
+            await sync();
+            if(hidden)return;
+            render();
+            if(!command)return makeupQuote(slot);
+            const r=agenda.rewards;
+            const receipt=r.makeups?.find(m=>m.requestId===command.requestId&&m.day===command.day&&m.slot===slot);
+            if(receipt)return makeupResult(command,receipt,prior);
+            if(['DAILY_OCCUPIED','DAILY_INELIGIBLE','DAILY_RECONFIRM','WALLET_NO_FUNDS'].includes(error))
+                return makeupQuote(slot,error);
+            const occupied=!canFill(r,chosenDay,slot);
+            makeupSheet(slot,'출석 기록을 확인했어요',occupied?'<p>더 이상 채울 수 없는 칸이에요. 달력과 잔액을 확인해 주세요.</p>':
+                '<p>아직 채우기 기록이 없어요. 다음에 다시 확인해 주세요.</p>');
+        }catch(e){fail(e.message);}
+        finally{
+            lock(false);
+            if(sheet.open&&makeupDialog){
+                sheet.scrollTop=0;
+                const title=$('#sheet-title');
+                title.tabIndex=-1;
+                title.focus({preventScroll:true});
+            }
+        }
+    })();
+    return pending;
+}
+function returnFromShop(){
+    if(!shopWaiting||document.hidden||hidden||busy||blocked||sheet.open||!state)return;
+    shopWaiting=false;
+    run('',{},true);
+}
+window.addEventListener('focus',returnFromShop);
+
 function calendarPanel(){
     const {day,rewards:r}=agenda;
     if(!chosenDay||chosenDay>day)chosenDay=day;
@@ -779,7 +901,7 @@ function calendarPanel(){
     const key=dt=>dt.toISOString().slice(0,10);
     const prev=key(new Date(Date.UTC(year,month-2,1))),next=key(new Date(Date.UTC(year,month,1)));
     const present=new Map();
-    for(const stamp of r.stamps){
+    for(const stamp of [...r.stamps,...(r.makeups??[])]){
         if(!present.has(stamp.day))present.set(stamp.day,new Map());
         present.get(stamp.day).set(stamp.slot,stamp);
     }
@@ -792,15 +914,24 @@ function calendarPanel(){
     const slots=present.get(chosenDay)??new Map();
     const badges=Object.entries(dayLabels).map(([k,name])=>{
         const entry=slots.get(k);
+        if(entry&&entry.cost!=null)return '<span class="filled-mark">'+name+'<small>채움</small></span>';
+        if(!entry&&canFill(r,chosenDay,k))return button('makeup',name+'<small>채우기</small>',k,'makeup',true,
+            'aria-label="'+chosenDay+' '+name+' 빈칸 채우기 · '+r.makeupOffer.cost+'D"');
         return `<span class="${entry?'marked':''}">${name}<small>${entry?(entry.claimedAt==null?'미수령':'수령'):'빈칸'}</small></span>`;
     }).join('');
+    const offer=r.makeupOffer, five=r.fullDays.find(x=>x.day===chosenDay);
+    const hint=offer?
+        '<small>보유 '+(offer.paid+offer.free)+'D · 지난 빈칸은 한 칸에 '+offer.cost+'D로 채워요.</small>':
+        '<small>지난 빈칸을 채울 수 있는지 확인되지 않았어요.</small>';
+    const bonus=chosenDay!==day&&five?'<div class="row line"><strong>다섯 칸 보너스</strong>'+
+        claimButton(five.claimedAt==null?five.amount+'D 받기':'받음',{action:'five',day:chosenDay},five.claimedAt==null)+'</div>':'';
     return `<section class="panel work dates">
         <div class="row"><h3>출석 달력</h3>${button('chooseDay','오늘',day,'link')}</div>
         <div class="row">${button('chooseDay','이전 달',prev,'',year>1970||month>1)}
         <strong>${year}년 ${month}월</strong>${button('chooseDay','다음 달',next,'',next<=day)}</div>
         <div class="dates-grid">${[...'일월화수목금토'].map(v=>'<b>'+v+'</b>').join('')}${'<span></span>'.repeat(first.getUTCDay())}${cells}</div>
         <h3>${Number(chosenDay.slice(-2))}일 · 도장 ${slots.size} / 5</h3><div class="badges">${badges}</div>
-        <small>다섯 활동을 모두 시작한 날을 누적해요. 빈칸은 유료로 채울 수 없는 검수 버전이에요.</small>
+        ${hint}${bonus}<small>다섯 칸을 채운 날을 한 번씩 누적해요. ‘채움’은 활동 보상이 없는 칸이에요.</small>
     </section>`;
 }
 function periodsPanel(r){
@@ -1122,6 +1253,16 @@ function act(el) {
     case 'chooseDay':
         chosenDay=v;render();app.querySelector('.dates button[aria-pressed=true]')?.focus({preventScroll:true});break;
     case 'pay':return doDay('rewards',[claimList()[Number(v)]]);
+    case 'makeup':return reviewMakeup(v);
+    case 'fill':if(makeupDialog?.enough)return reviewMakeup(makeupDialog.slot,makeupDialog);
+        break;
+    case 'fillClaim':
+        if(makeupDialog?.claims?.length&&sheet.open){
+            const claims=makeupDialog.claims;
+            sheet.close();
+            return doDay('rewards',claims);
+        }
+        break;
     case 'payAll':return doDay('rewards',claimList());
     case 'plot':plotAt(v);speak();break;
     case 'preview':preview=v;plotAt(plot);break;
@@ -1187,6 +1328,12 @@ function act(el) {
 }
 document.addEventListener('change',e=>{if(e.target.id==='recipe')draft=e.target.value;});
 document.addEventListener('click',e=>{
+    if(e.target.closest('#makeup-shop')){
+        if(!sheet.open||busy||!makeupDialog||makeupDialog.enough!==false){e.preventDefault();return;}
+        shopWaiting=true;
+        sheet.close();
+        return;
+    }
     const el=e.target.closest('button[data-action]');
     if(el)act(el);
 });
@@ -1219,8 +1366,10 @@ function endPointer(e){
 app.addEventListener('pointerup',endPointer);
 app.addEventListener('pointercancel',endPointer);
 app.addEventListener('click',e=>{if(clickedAfterDrag){clickedAfterDrag=false;e.preventDefault();e.stopPropagation();}},true);
+sheet.addEventListener('cancel',e=>{if(busy&&makeupDialog)e.preventDefault();});
 sheet.addEventListener('close',()=>{
     if(sheet.open)return;
+    makeupDialog=null;
     concealBook();
     bookView=null;
     lastFocus?.focus?.({preventScroll:true});

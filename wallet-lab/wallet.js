@@ -1270,6 +1270,7 @@ async function coupons(action){
 
 const shopEnabled=sponsorEnabled||local&&location.search==='?shop=1';
 const shopApi='/daily/shop';
+const attendanceEntry=shopEnabled&&location.search==='?shop=1'&&location.hash==='#attendance';
 let shopPending=null,shopItem=null,shopRecord=null,shopOrigin='catalog';
 function resetShop(){shopPending=shopItem=shopRecord=null;shopOrigin='catalog';}
 function expectShop(ok){if(!ok)throw Error('SHOP_INVALID');}
@@ -1370,9 +1371,11 @@ function shopList(tab,rows) {
       <small>${esc(p.priceVersion)} · ${p.gift?'사은품 재고 '+amount(p.stock):'일반 팩'}</small></span>
       <b class="shop-status">${badge}</b>${icon('next')}`,'row',p.id,!live&&!openId?'disabled':'');
   }).join('');
-  shopPanel(tab,'G045','상점',nav+'<div class="stack shop-rows">'+(items||'<p class="empty">아직 검수 내역이 없어요.</p>')+'</div>'+
+  const back=attendanceEntry&&!selected;
+  shopPanel(tab,'G045','상점',(back?button('attendance-return','출석부로 돌아가기','secondary'):'')+
+    nav+'<div class="stack shop-rows">'+(items||'<p class="empty">아직 검수 내역이 없어요.</p>')+'</div>'+
     '<small>예시 금액은 KRW 기준이에요. 임시 서버를 닫으면 이번 검수 내역이 사라져요.</small>'+
-    button('return',selected?'가격 다시 확인':'지갑으로 돌아가기','secondary'));
+    (back?'':button('return',selected?'가격 다시 확인':'지갑으로 돌아가기','secondary')));
 }
 function shopTerms(q) {
   const rows=[['단가 × 수량',krw(q.unitMinor)+' × '+q.quantity],['구성',pack(q)]];
@@ -1445,6 +1448,12 @@ async function shop(action='catalog',value='') {
   }
   if(shopPending)action=shopPending.action==='reserve'?'reserve':'cancel-wait';
   const state=mode.slice(5);
+  if(action==='attendance-return'&&attendanceEntry&&['catalog','orders'].includes(state)){
+    // Opened in a separate tab; the attendance page refreshes on focus.
+    window.close();
+    announce('열려 있던 출석부 탭으로 돌아가 주세요.');
+    return;
+  }
   if(action==='close') {
     if(state==='confirm'){shopDetail(shopItem);return;}
     if(state==='cancel'){shopOrder(shopRecord);return;}
@@ -1613,7 +1622,10 @@ function changed(){generation++;}
 for(const event of ['blur','pagehide'])window.addEventListener(event,changed);
 document.addEventListener('visibilitychange',changed);
 window.addEventListener('pageshow',e=>{if(e.persisted)changed();});
-if(local)load();
+if(local)load().then(()=>{
+  // Attendance opens only the catalog, without a selected product or pending payment.
+  if(attendanceEntry&&data)return shop();
+});
 else {
   app.setAttribute('aria-busy','false');$('header button').disabled=true;
   main.textContent='이 지갑은 로컬 호스트의 검수 계정에서만 열 수 있어요.';

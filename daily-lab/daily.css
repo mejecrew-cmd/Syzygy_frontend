@@ -189,6 +189,19 @@ dialog::backdrop{background:#23334b77}
 .dates-grid [aria-pressed=true]{outline:2px solid #2f487c;outline-offset:0;background:#ffdfab}
 .badges{grid-template-columns:repeat(5,minmax(0,1fr))}
 .badges>span{background:var(--paper);border-radius:12px;padding:.55rem 0;font-size:.82rem;font-weight:bold}
+.badges .filled-mark{background:var(--night)}
+.badges .makeup{display:block;min-width:0;padding:.4rem 0;border:1.5px dashed #8d5a23;border-radius:12px;background:#fff2d9;font-size:clamp(.72rem,3.6vw,.82rem)}
+.badges .makeup small{color:#794714;text-decoration:underline;text-underline-offset:2px}
+.makeup-note{display:grid;gap:11px;line-height:1.45;overflow-wrap:anywhere}
+.makeup-note>b{font-size:1.12rem}
+.makeup-cost{display:flex;gap:6px;justify-content:space-between;flex-wrap:wrap;background:#fff1d9;border-radius:14px;padding:12px;font-weight:800}
+.makeup-note .actions button{flex:1 0 auto}
+.makeup-note .actions{flex-wrap:wrap}
+#makeup-shop{display:grid;align-items:center;text-align:center;min-height:48px;flex:1 0 auto;padding:6px;color:inherit;background:var(--gold);border:2px solid;border-radius:15px;font-weight:bold}
+#makeup-shop:focus-visible{outline:3px solid #3e58ba;outline-offset:3px}
+dialog:has(.makeup-note){overscroll-behavior:contain}
+dialog:has(.makeup-note) #sheet-title:focus{outline:none}
+@media(max-width:355px){dialog:has(.makeup-note) #sheet-body{padding:13px}dialog:has(.makeup-note) .row button{flex-shrink:0}}
 .day summary{cursor:pointer;padding:.7rem 0;font-weight:bold}
 .day details[open]{max-height:280px;overflow:auto}
 @media(max-width:355px){.dates-grid,.badges{gap:2px}.dates .row button{font-size:.82rem;padding-inline:.48rem}.badges>span{font-size:.72rem}}
