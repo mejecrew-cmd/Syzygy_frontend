@@ -1,0 +1,104 @@
+'use strict';
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const {randomUUID}=require('node:crypto');
+const webRoot=path.resolve(__dirname,'..');
+const server=path.resolve(process.argv[2]||path.join(webRoot,'../../Syzygy_backend/scripts/release-review/server.cjs'));
+async function main(){
+    const app=await require(server).start({webRoot});
+    try{
+        const {origin,hostname}=new URL(app.url);
+        assert.equal(hostname,'127.0.0.1');
+        const get=(url,options={})=>fetch(url,{redirect:'error',signal:AbortSignal.timeout(10000),...options});
+        const html=await (await get(app.url)).text();
+        const qa=html.match(/name="qa-session" content="([a-f0-9-]{36})"/)?.[1];
+        assert.ok(qa&&!html.includes('__QA_SESSION__'));
+        for(const file of ['release.css','release.js'])assert.equal((await get(app.url+file)).status,200);
+        for(const file of ['README.md','start.cmd','qa/browser.cjs'])assert.equal((await get(app.url+file)).status,404);
+        const api=origin+'/api/release';
+        assert.equal((await get(api)).status,403);
+        const headers={'X-QA-Session':qa,Origin:origin};
+        const load=async()=>{const response=await get(api,{headers});assert.ok(response.ok);return response.json();};
+        let state=await load();
+        assert.equal(state.qaOnly,true);
+        assert.deepEqual(state.catalog,['QA_FAN-01','QA_FAN-02']);
+        const kr=()=>state.profiles.find(p=>p.country==='KR');
+        const us=structuredClone(state.profiles.find(p=>p.country==='US'));
+        const base=kr().active.version,qty=kr().owned.find(o=>o.id==='QA_FAN-01').qty;
+        const change=(role,action,extra={})=>({requestId:randomUUID(),role,action,revision:state.revision,...extra});
+        const post=async(cmd,expected='')=>{
+            const response=await get(api,{headers:{...headers,'Content-Type':'application/json','Idempotency-Key':cmd.requestId},method:'POST',body:JSON.stringify(cmd)});
+            const body=await response.json();
+            if(expected){assert.equal(response.ok,false);assert.equal(body.code,expected);return;}
+            assert.ok(response.ok,cmd.action+' failed '+body.code);
+            assert.equal(body.qaOnly,true);state=body;return body;
+        };
+        const act=(role,action,extra)=>post(change(role,action,extra));
+        const preview=async draft=>(await act('editor','preview',{draft})).preview;
+        const sample=structuredClone(state.example);
+        const send=async draft=>{
+            const p=await preview(draft);
+            assert.ok(p.token);assert.equal(p.issues.length,0);
+            await act('editor','submit',{draft,token:p.token});
+        };
+        const issue=async (draft,code)=>{
+            const p=await preview(draft);
+            assert.equal(p.token,null);
+            assert.ok(p.issues.some(e=>e.code===code),'missing '+code);
+        };
+        console.log('PASS HTTP private local assets, QA session and two isolated profiles');
+        await issue({...sample,quantity:1},'QUANTITY');
+        await issue({...sample,weights:[0,0,1]},'TOTAL');
+        await issue({...sample,items:[sample.items[0],sample.items[0]]},'DUPLICATE');
+        await issue({...sample,items:[{...sample.items[0],id:'NOT_LISTED'},sample.items[1]]},'REFERENCE');
+        await issue({...sample,items:[sample.items[0],{...sample.items[1],display:false,sale:true}]},'RIGHTS');
+        const initial={version:sample.version,reason:'QA'};
+        await send(sample);
+        await issue({...sample,version:'QA_CONFLICT'},'OVERLAP');
+        await post(change('editor','approve',initial),'ROLE');
+        console.log('PASS quantity, payout total, duplicate, reference, rights, overlapping period and role boundary');
+        await act('approver','hold',initial);
+        await act('approver','approve',initial);
+        await act('operator','schedule',initial);
+        await act('operator','cancel',initial);
+        assert.equal(kr().active.version,base);
+        const alt={...sample,version:'QA_SECOND'};
+        const note={version:alt.version,reason:'QA'};
+        await send(alt);
+        const approve=change('approver','approve',note);
+        await post(approve);
+        const revision=state.revision;
+        await post(approve);
+        assert.equal(state.replayed,true);
+        assert.equal(state.revision,revision);
+        assert.equal(state.history.filter(x=>x.requestId===approve.requestId).length,1);
+        await post({...approve,requestId:randomUUID()},'STALE');
+        await act('operator','schedule',note);
+        console.log('PASS hold, approval, cancellation, same-ID retry and stale submission');
+        const start=async version=>{
+            await act('tester','startRound',{country:'KR'});
+            assert.equal(state.rounds[0].version,version);return {roundId:state.rounds[0].id};
+        };
+        const old=await start(base);
+        await act('tester','resolve',old);
+        const pinned=structuredClone(state.rounds.find(r=>r.id===old.roundId).result);
+        await act('tester','advance',{to:sample.startsAt});
+        assert.equal(kr().active.version,alt.version);
+        const owned=kr().owned.find(o=>o.id==='QA_FAN-01');
+        assert.equal(owned.qty,qty);assert.equal(owned.sale,false);
+        await act('tester','claim',old);
+        assert.deepEqual(state.rounds.find(r=>r.id===old.roundId).result,pinned);
+        const next=await start(alt.version);
+        await act('operator','restore',note);
+        assert.equal(kr().active.version,base);
+        await act('tester','resolve',next);
+        assert.equal(state.rounds.find(r=>r.id===next.roundId).version,alt.version);
+        await act('tester','claim',next);
+        await start(base);
+        state=await load();
+        assert.deepEqual(state.profiles.find(p=>p.country==='US'),us);
+        assert.ok(state.history.some(e=>e.action==='restore'&&e.before===alt.version&&e.after===base));
+        console.log('PASS application, ownership, unclaimed result, round version, restore event, new round and US isolation');
+    }finally{await app.close();}
+}
+main().catch(error=>{console.error(error.name,error.message);process.exitCode=1;});

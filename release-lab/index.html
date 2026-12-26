@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="qa-session" content="__QA_SESSION__">
+<meta name="robots" content="noindex,nofollow">
+<title>콘텐츠 공개 관리 · 유니즈 검수실</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./release.css">
+<script defer src="./release.js"></script>
+</head>
+<body>
+<header><div class="wrap top">
+<div class="brand"><svg aria-hidden="true" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="11" fill="#294995"/><path fill="#fff" d="M8 12q0-2 2-2h20q2 0 2 2v16q0 3-3 3H11q-3 0-3-3Z"/><path stroke="#294995" stroke-width="2" d="M8 16h24"/><path stroke="#ffd078" stroke-width="3" stroke-linecap="round" d="M14 8v4m12-4v4"/><path stroke="#15735a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" d="m15 23 3 3 7-6"/></svg>유니즈 검수실</div>
+<span class="chip mint">로컬 전용 · 모의 공개</span>
+</div></header>
+<main class="wrap">
+<div class="intro">
+<div><h1>콘텐츠 공개 관리</h1><p>공개 기간과 지급표를 확인하고, 판본 변경 전후의 권리와 진행 중인 회차를 대조합니다.</p></div>
+<button id="refresh"><span aria-hidden="true">↻</span> 다시 조회</button>
+</div>
+<div id="notice" role="status" aria-live="polite">검수 서버를 확인하고 있습니다.</div>
+<div id="error" role="alert" hidden></div>
+<div id="recovery" hidden></div>
+<div id="app" aria-busy="true">
+<section class="card roles" aria-label="검수 역할">
+<div class="roleInfo"><b id="actor">역할 선택</b><small id="guide"></small></div>
+<div class="segments" id="roles">
+<button data-role="editor"><span>1</span>편집</button>
+<button data-role="approver"><span>2</span>승인</button>
+<button data-role="operator"><span>3</span>운영</button>
+<button data-role="tester"><span>4</span>시험</button>
+</div>
+</section>
+<section id="summary" aria-label="검수 시각과 현재 국가별 적용 버전"></section>
+<nav class="tabs" aria-label="검수 항목">
+<button data-tab="versions">공개 버전</button><button data-tab="rounds">회차 검증</button><button data-tab="history">처리 이력</button>
+</nav>
+<div id="workspace"></div>
+</div>
+<details class="scope">
+<summary>최초 공개 수량 기준과 검수 범위</summary>
+<p>기획 기준은 캐릭터 5명, 가구 56종, 의상 20종, 음식 100종, 장소 72곳, 수집 카드 200장, 잠자리 이야기 30일분입니다.</p>
+<p>5명 × 24판은 120판입니다. 보너스 240피스는 개인 사진 A 10장 × 24피스 또는 B 20장 × 12피스에 해당합니다. 추가 편성분은 최초 공개량에서 제외합니다.</p>
+<p>이 화면의 가상 항목과 지급표는 절차를 시험하는 데만 사용합니다. 실제 공개에는 콘텐츠별 승인 원본, 라이선스와 공개 대상 ID 대조가 필요합니다.</p>
+</details>
+<footer>서버가 종료되면 검수 기록은 사라집니다. 역할 전환은 모의 절차이며 실제 계정, 재화, 공개 정책에 영향을 주지 않습니다.</footer>
+</main>
+<dialog id="confirm" aria-labelledby="dialog-title"></dialog>
+<noscript>검수 화면을 사용하려면 자바스크립트를 켜 주세요.</noscript>
+</body>
+</html>
