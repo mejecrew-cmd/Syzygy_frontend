@@ -276,7 +276,7 @@ function absorb(next,entry=null){
         page='meal';owner='';
     }
     if(reply?.tabId!==undefined)throw new Error('OFFLINE');
-    state=next;
+    state=next;receivedStateAt=performance.now();
     book=readBook(next.meal);
     if(['mealLeave','mealFinish'].includes(command?.action)){
         opened.delete(command.mealId);
@@ -653,7 +653,7 @@ function mealList(){
         }).join('');
         return `<section class="panel window${w.canEnter||own?' open':''}">
         <div class="row"><h2>${times[w.slot]}</h2><span class="tag">${status}</span></div>
-        <p>${time(w.opensAt)} – ${time(w.closesAt)} <small>기기 시간</small></p><ul class="plates">${items}</ul>
+        <p>${localTime(w.opensAt,state.offsetMinutes)} – ${localTime(w.closesAt,state.offsetMinutes)} <small>${fixedOffset(state.offsetMinutes)?'계정 '+zoneLabel(state.offsetMinutes):'기기 시간'}</small></p><ul class="plates">${items}</ul>
         ${own?button('resume','계속 준비하기',w.mealId,'primary'):
           w.canEnter?button('mealEnter',times[w.slot]+(w.started?' 이어 하기':' 입장'),w.slot,'primary'):
           w.completed?button('completion','완료 내역',w.mealId):button('preview','텃밭에서 준비',w.slot,'',w.opensAt>state.serverTime)}
@@ -679,7 +679,7 @@ function mealPanel(){
     const served=b.orders.filter(o=>o.plated).length;
     const held=r.steps.map((id,level)=>level&&state.meal.carry[id]?button('mealTake',`${level}단계 꺼내기 · ${state.meal.carry[id]}`,level,'',!o.plated&&b.cells.includes(null)):'').join('');
     const wait=!o.plated&&!state.stock[r.material] && ready()<0;
-    return `<div class="row mealTop"><span>${button('list','끼니 선택','','link')} ${times[b.slot]} · ${b.afterCutoff?'계속 준비 중':time(b.closesAt)+' 입장 마감'}</span>${button('mealLeave','나가기')}</div>
+    return `<div class="row mealTop"><span>${button('list','끼니 선택','','link')} ${times[b.slot]} · ${b.afterCutoff?'계속 준비 중':localTime(b.closesAt,state.offsetMinutes)+' 입장 마감'+(fixedOffset(state.offsetMinutes)?' · '+zoneLabel(state.offsetMinutes):'')}</span>${button('mealLeave','나가기')}</div>
     ${b.afterCutoff?'<p class="note">입장이 마감됐어요. 이 창에서 계속 준비할 수 있어요. 창을 닫거나 새로고침하면 다시 들어올 수 없어요.</p>':''}
     <div class="layout"><section class="panel work">
     <div class="row"><h2>오늘의 주문</h2><span class="tag">${served} / ${b.orders.length}접시</span></div>
@@ -695,24 +695,71 @@ function mealPanel(){
 }
 // The schedule is read from the authenticated server. Displaying the page never creates a stamp.
 const dayLabels={wake:'깨우기',...times,bedtime:'재우기'};
-const wakeHours=[5,9]; // DailyPhaseTable. Wake returns open/day but no timestamps.
-const dayHours={wake:wakeHours.map(h=>String(h).padStart(2,'0')).join('–')+'시',breakfast:'07–11시',lunch:'10–15시',dinner:'17–21시',bedtime:'21–24시'};
-let agenda=null, flight=null, agendaTimer=0;
+const minuteMs=60000,dayMs=1440*minuteMs;
+const fixedOffset=n=>Number.isInteger(n)&&n>=-720&&n<=840;
+const digits=n=>String(n).padStart(2,'0');
+const minutesLabel=n=>digits(Math.floor(n/60))+':'+digits(n%60);
+const zoneLabel=n=>'GMT'+(n<0?'−':'+')+minutesLabel(Math.abs(n));
+const localTime=(ms,offset)=>fixedOffset(offset)?
+    new Date(ms+offset*minuteMs).toISOString().slice(11,16):time(ms);
+function activityClock(wake,sleep,day){
+    const midnight=sleep.closesAt-dayMs;
+    // Servers before B009 had a single 05–09 wake window. Never substitute it
+    // for an inconsistent or missing clock in a personal schedule response.
+    const legacy=wake.clock===undefined&&state.offsetMinutes===undefined;
+    const clock=legacy?{opensAt:midnight+300*minuteMs,closesAt:midnight+540*minuteMs,
+        offsetMinutes:(Date.parse(day+'T00:00:00Z')-midnight)/minuteMs}:wake.clock;
+    if(!clock||!fixedOffset(clock.offsetMinutes)||!validDay(wake.day)||!validDay(day))return null;
+    if(!legacy&&(!Number.isInteger(clock.wakeMinutes)||clock.wakeMinutes<300||clock.wakeMinutes>=540||
+        !Number.isInteger(clock.bedMinutes)||clock.bedMinutes<1260||clock.bedMinutes>=1440||
+        !Number.isSafeInteger(clock.opensAt)||!Number.isSafeInteger(clock.closesAt)||
+        clock.closesAt<=clock.opensAt||clock.opensAt<midnight||clock.closesAt>=sleep.opensAt||
+        (clock.fixedOffset!==false&&(clock.opensAt!==midnight+clock.wakeMinutes*minuteMs||
+            clock.closesAt!==midnight+540*minuteMs))||
+        sleep.opensAt!==midnight+clock.bedMinutes*minuteMs||
+        (state.offsetMinutes!==undefined&&clock.offsetMinutes!==state.offsetMinutes)))return null;
+    if(!Number.isSafeInteger(midnight)||midnight+clock.offsetMinutes*minuteMs!==Date.parse(day+'T00:00:00Z'))return null;
+    // On a daylight-saving transition a legacy server's future wake edge
+    // may have a different UTC offset. Use wall minutes only for its label.
+    const wakeMinute=legacy?300:clock.wakeMinutes;
+    const windows={wake:{opensAt:midnight+wakeMinute*minuteMs,closesAt:midnight+540*minuteMs},bedtime:sleep};
+    for(const w of state.meal.windows)if(Object.hasOwn(times,w.slot))windows[w.slot]=w;
+    const labels={};
+    for(const slot of Object.keys(dayLabels)){
+        const window=windows[slot];
+        if(!window)return null;
+        const from=(window.opensAt-midnight)/minuteMs,to=(window.closesAt-midnight)/minuteMs;
+        if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||to>1440||from>=to)return null;
+        labels[slot]=from%60===0&&to%60===0?digits(from/60)+'–'+digits(to/60)+'시':
+            minutesLabel(from)+'–'+minutesLabel(to);
+    }
+    return {labels,wakeLabel:minutesLabel(wakeMinute),opensAt:clock.opensAt,closesAt:clock.closesAt,offset:clock.offsetMinutes};
+}
+let agenda=null, flight=null, agendaTimer=0, receivedStateAt=0;
 function cancelAgendaTimer(){
     clearTimeout(agendaTimer);agendaTimer=0;
 }
-// C01-01: only the agenda can refresh itself. Server time selects the next edge;
-// elapsed browser time only delays the next authoritative read, never opens a slot.
+// Refresh the visible schedule at the next server edge. Never open an activity
+// with a client timer, or disturb a meal board that was admitted before cutoff.
 function scheduleAgenda(received){
     cancelAgendaTimer();
-    const snapshot=agenda, session=account, {sleep}=snapshot;
-    const midnight=sleep.closesAt-24*3600000;
-    const edges=[...wakeHours.map(h=>midnight+h*3600000),sleep.opensAt,sleep.closesAt,
-        ...state.meal.windows.flatMap(w=>[w.opensAt,w.closesAt]),...sleep.pending.map(r=>r.expiresAt)];
+    const screen=page, snapshot=agenda, session=account, gardenView=state;
+    const edges=state.meal.windows.flatMap(w=>[w.opensAt,w.closesAt]);
+    if(screen==='day'){
+        const {clock,sleep}=snapshot;
+        edges.push(clock.opensAt,clock.closesAt,sleep.opensAt,sleep.closesAt,...sleep.pending.map(r=>r.expiresAt));
+    }else if(screen==='meal'&&!board()){
+        // At the wake boundary a legacy account may also change its UTC offset.
+        if(Number.isSafeInteger(state.wakeOpensAt))edges.push(state.wakeOpensAt);
+        if(fixedOffset(state.offsetMinutes)){
+            const day=state.meal.windows[0].day;
+            edges.push(Date.parse(day+'T00:00:00Z')+dayMs-state.offsetMinutes*minuteMs);
+        }
+    }else return;
     const next=Math.min(...edges.filter(ms=>Number.isFinite(ms)&&ms>state.serverTime));
-    if(!Number.isFinite(next)||hidden||page!=='day')return;
+    if(!Number.isFinite(next)||hidden)return;
     function refresh(){
-        if(hidden||blocked||page!=='day'||session!==account||snapshot!==agenda||unconfirmed)return;
+        if(hidden||blocked||page!==screen||session!==account||snapshot!==agenda||gardenView!==state||unconfirmed)return;
         if(document.hidden){
             document.addEventListener('visibilitychange',refresh,{once:true});
             return;
@@ -734,7 +781,7 @@ function keepAgendaPosition(){
     }));
     const left=window.scrollX,top=window.scrollY;
     return ()=>{
-        if(hidden||blocked||sheet.open||page!=='day'||session!==account)return;
+        if(hidden||blocked||sheet.open||!['day','meal'].includes(page)||session!==account)return;
         for(const d of app.querySelectorAll('details')){
             const old=details.find(x=>x.group===d.dataset.rewards);
             if(old){d.open=old.open;d.scrollTop=old.scroll;}
@@ -756,13 +803,16 @@ async function loadAgenda(received){
     if(!Array.isArray(wake.results)||!Array.isArray(sleep.pending)||
         !Array.isArray(rewards.stamps)||!Array.isArray(rewards.boxes)||!Array.isArray(rewards.fullDays))throw new Error('OFFLINE');
     checkAttendance(rewards);
+    const clock=activityClock(wake,sleep,day);
+    if(!clock||(rewards.makeupOffer&&rewards.makeupOffer.today!==wake.day))return false;
     const records=rewardRecords(rewards);
     for(const key of changedRewards)if(!records.get(key)?.ready)changedRewards.delete(key);
     for(const old of pendingClaims?.entries??[]){
         const key=rewardKey(old.cmd), current=records.get(key);
         if(current?.ready&&current.row.amount!==old.row.amount)changedRewards.add(key);
     }
-    agenda={wake,sleep,rewards,day,records};
+    if(agenda&&chosenDay===agenda.wake.day&&wake.day!==agenda.wake.day)chosenDay=wake.day;
+    agenda={wake,sleep,rewards,day,records,clock};
     scheduleAgenda(received);
     return true;
 }
@@ -1025,7 +1075,7 @@ function returnFromShop(){
 window.addEventListener('focus',returnFromShop);
 
 function calendarPanel(){
-    const {day,rewards:r}=agenda;
+    const {wake:{day},rewards:r}=agenda;
     if(!chosenDay||chosenDay>day)chosenDay=day;
     const [year,month]=chosenDay.split('-').map(Number);
     const first=new Date(Date.UTC(year,month-1,1)), end=new Date(Date.UTC(year,month,0));
@@ -1054,7 +1104,7 @@ function calendarPanel(){
     const hint=offer?
         '<small>보유 '+(offer.paid+offer.free)+'D · 지난 빈칸은 한 칸에 '+offer.cost+'D로 채워요.</small>':
         '<small>지난 빈칸을 채울 수 있는지 확인되지 않았어요.</small>';
-    const bonus=chosenDay!==day&&five?'<div class="row line"><strong>다섯 칸 보너스</strong>'+
+    const bonus=chosenDay!==agenda.day&&five?'<div class="row line"><strong>다섯 칸 보너스</strong>'+
         claimButton(five.claimedAt==null?five.amount+'D 받기':'받음',{action:'five',day:chosenDay},five.claimedAt==null)+'</div>':'';
     return `<section class="panel work dates">
         <div class="row"><h3>출석 달력</h3>${button('chooseDay','오늘',day,'link')}</div>
@@ -1077,7 +1127,7 @@ function periodsPanel(r){
 }
 function dayPanel(){
     if(!agenda)return '<section class="panel">일과를 다시 확인해 주세요.</section>';
-    const {day,wake,sleep,rewards:r}=agenda;
+    const {day,wake,sleep,rewards:r,clock}=agenda;
     const stamps=r.stamps.filter(x=>x.day===day), five=r.fullDays.find(x=>x.day===day);
     const rows=Object.keys(dayLabels).map(k=>{
         const stamp=stamps.find(x=>x.slot===k), w=state.meal.windows.find(x=>x.slot===k);
@@ -1098,7 +1148,7 @@ function dayPanel(){
         const pay=stamp?claimButton(stamp.claimedAt==null?stamp.amount+'D 받기':'받음',{action:'stamp',day,slot:k},stamp.claimedAt==null):'';
         const active=w?ongoing(w):k==='wake'?wake.day===day&&!wake.complete&&(!!wake.pending||wake.open&&wake.entered):
             sleep.started&&!sleep.completed;
-        return {active,html:`<div class="phase" data-slot="${k}"><div><strong>${dayLabels[k]}</strong><small>${dayHours[k]} · ${status}</small></div>${action}${pay}</div>`};
+        return {active,html:`<div class="phase" data-slot="${k}"><div><strong>${dayLabels[k]}</strong><small>${clock.labels[k]} · ${status}</small></div>${action}${pay}</div>`};
     }).sort((a,b)=>Number(b.active)-Number(a.active)).map(row=>row.html).join('');
     const others=r.stamps.filter(x=>x.day!==day&&x.claimedAt==null).map(x=>
         `<div class="row line"><span>${esc(x.day)} · ${esc(dayLabels[x.slot])}</span>${claimButton(x.amount+'D 받기',{action:'stamp',day:x.day,slot:x.slot},true)}</div>`).join('')+
@@ -1113,7 +1163,8 @@ function dayPanel(){
             return button('wakeStart',member(m)+esc(who(m))+'<small>'+esc(caption)+'</small>',m,'',wake.open&&!wake.pending&&!result);
         }).join('')}</div>${wake.pending?'<small>진행 중인 판정은 종료 후 다시 불러오세요.</small>':''}</section>`:'';
     return `<div class="layout day"><div class="stack"><section class="panel work">
-       <div class="row"><div><small>${esc(day)} · 가입 시간대</small><h2>오늘의 일과</h2></div><span class="tag">도장 ${stamps.length} / 5</span></div>
+       <div class="row"><div><small>${esc(day)} · 계정 ${zoneLabel(clock.offset)}</small><h2>오늘의 일과</h2></div><span class="tag">도장 ${stamps.length} / 5</span></div>
+       ${wake.day===day?'':'<p class="lesson">출석은 '+esc(wake.day)+' 기준이에요. '+clock.wakeLabel+'부터 오늘 일과가 시작돼요.</p>'}
        <div>${rows}</div>${nights}
        <div class="row line"><strong>다섯 칸 보너스</strong>${claimButton(!five?'잠김':five.claimedAt!=null?'받음':five.amount+'D 받기',{action:'five',day},!!five&&five.claimedAt==null)}</div>
        <small>활동을 시작하면 도장을 찍고, 완료하면 태양을 모아요.</small>
@@ -1222,11 +1273,11 @@ async function doDay(route,commands){
 }
 function render(){
     dismissSpeech();
-    if(page!=='day')cancelAgendaTimer();
     if(!state)return;
+    if(page!=='day')scheduleAgenda(receivedStateAt);
     $('#count').textContent=total(state.stock)+total(state.meal.carry);
     $('[data-action=stock]').disabled=false;
-    $('#revision').textContent=`서버 응답 ${time(state.serverTime)} · 저장 번호 ${state.revision}`;
+    $('#revision').textContent=`서버 응답 ${localTime(state.serverTime,state.offsetMinutes)} ${fixedOffset(state.offsetMinutes)?zoneLabel(state.offsetMinutes):'기기 시간'} · 저장 번호 ${state.revision}`;
     const nav=button('tab',icon('sprout')+'텃밭','garden','',true,`aria-pressed="${garden()}"`)+button('tab',icon('dish')+'식사 준비','meal','',true,`aria-pressed="${page==='meal'}"`)+
         button('tab',icon('sun')+'일과','day','',true,`aria-pressed="${page==='day'}"`);
     app.innerHTML=`<div class="bar"><nav aria-label="플레이 모드">${nav}</nav><small>누적 수령 ${state.harvested}개</small></div>`+
