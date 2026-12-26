@@ -52,3 +52,28 @@ details {border-top:1px solid var(--line);padding-top:5px}
 summary {cursor:pointer;min-height:44px;padding:10px 0;color:var(--blue);font-weight:700;font-size:14px}
 @media(max-width:340px){#app {padding-inline:10px}main {padding:14px}h1{font-size:21px}.actions button{font-size:14px}}
 @media(prefers-reduced-motion:no-preference){[aria-busy=true] .badge::before{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}}
+
+/* Account rehearsal */
+.field,.agreement,.choices,.manuscript {display:grid;gap:8px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.field {font-weight:700;font-size:14px;color:var(--blue)}
+.field input,.field select {width:100%;min-width:0;min-height:46px;font:inherit;font-size:16px;letter-spacing:-.015em;
+  background:#f8f8ff;color:var(--ink);border:1px solid #c7ccdf;border-radius:12px;padding:8px}
+.field input:focus-visible,.field select:focus-visible,.check input:focus-visible,.manuscript:focus-visible {outline:3px solid #4081dc;outline-offset:1px}
+#localized {display:block;min-height:1.5em}
+.agreement {gap:4px;padding:9px 12px;background:#f6f5ff;border-radius:14px}
+.agreement p {font-size:13px;margin:3px 0}
+.check {display:flex;gap:9px;align-items:center;cursor:pointer;font-size:14px;font-weight:700;min-height:44px}
+.check input {margin:0;flex:none;accent-color:var(--blue);width:21px;height:21px}
+button.link {background:transparent;border:0;justify-content:flex-start;color:var(--blue);font-size:14px;
+  text-decoration:underline;text-underline-offset:3px;padding:5px 0 5px 30px}
+.error {font-size:14px;background:#ffefe8;color:#8b3517;font-weight:700;padding:10px 12px;border-radius:12px}
+.choices {gap:3px}
+.choices .pair {font-size:14px;padding:7px 0}
+.choices .pair strong {text-align:right;max-width:60%}
+.manuscript {display:block;max-height:46dvh;overflow:auto;border-radius:12px;border:1px solid var(--line);padding:12px}
+.manuscript p {line-height:1.75;margin-block:.45rem}
+.manuscript h2 {margin-top:1rem}
+#app:is([data-screen=B007],[data-screen=B008],[data-screen=B009],[data-screen=B018]) .sky {height:76px;display:flex;align-items:center}
+#app:is([data-screen=B007],[data-screen=B008],[data-screen=B009],[data-screen=B018]) .sky svg {width:100%;height:auto;flex-shrink:0}
+.daily-windows {background:var(--mint);color:#1d6355;font-weight:700;padding:10px 12px;border-radius:12px}
+@media(max-width:360px){.grid:has(.field){grid-template-columns:minmax(0,1fr)}}
