@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>UNIZ WORLD</title>
+  <link href="./entrance.css" rel="stylesheet">
+  <script src="./entrance.mjs" type="module"></script>
+</head>
+<body>
+  <p id="blocked" role="status">UNIZ WORLD · Local preview only</p>
+  <div id="app" hidden>
+    <header class="bar">
+      <div class="brand"><span aria-hidden="true">✦</span> UNIZ WORLD <small data-text="brand"></small></div>
+      <label class="toggle"><input id="reduce" type="checkbox"><span data-text="motion"></span></label>
+      <select id="lang" data-label="lang"><option value="ko">★ 한국어</option><option value="en">★ English</option></select>
+    </header>
+    <main>
+      <section class="hero" id="world" data-screen="B019">
+        <figure class="picture" id="planet"></figure>
+        <div class="intro">
+          <span class="eyebrow">01 &nbsp; / &nbsp; CHICKPEA PLANET</span>
+          <h1 data-text="world"></h1>
+          <p data-text="promise"></p>
+          <div class="actions">
+            <button class="primary" type="button" data-action="preview" data-text="preview"></button>
+            <button class="light" type="button" data-action="jump" data-text="jump"></button>
+          </div>
+        </div>
+      </section>
+      <section class="friends" id="friends" data-screen="B020">
+        <span class="eyebrow">02 &nbsp; / &nbsp; 1VERSE × UNIZ</span>
+        <h2 data-text="friends"></h2>
+        <p data-text="choose"></p>
+        <div class="choices" role="group" id="members" data-label="menu"></div>
+        <article class="companion" aria-live="polite" aria-atomic="true">
+          <figure class="picture portrait" id="portrait"></figure>
+          <div>
+            <span class="eyebrow" data-text="meet"></span>
+            <h3 id="pair"></h3>
+            <p id="bio"></p>
+          </div>
+        </article>
+      </section>
+      <section class="game" data-screen="B002">
+        <figure class="picture" id="group"></figure>
+        <div>
+          <span class="eyebrow">03 &nbsp; / &nbsp; UNIZ WORLD</span>
+          <h2 data-text="play"></h2>
+          <p data-text="prepare"></p>
+          <button class="light" type="button" data-action="preview" data-text="preview"></button>
+        </div>
+      </section>
+      <section class="door" id="portal" data-screen="B004">
+        <figure class="picture gateway" id="door"></figure>
+        <div>
+          <span class="eyebrow">04 &nbsp; / &nbsp; BYURI</span>
+          <h2 data-text="portal"></h2>
+          <p data-text="invite"></p>
+          <div class="actions">
+            <button class="primary" type="button" data-action="enter" data-text="enter"></button>
+            <button class="light" type="button" data-action="preview" data-text="again"></button>
+          </div>
+          <p class="note" data-text="notice"></p>
+        </div>
+      </section>
+    </main>
+    <dialog id="story" aria-labelledby="story-title">
+      <div class="topline">
+        <span class="eyebrow" id="mode"></span>
+        <button id="change-language" data-action="language" type="button"></button>
+        <button id="close" data-action="close" data-label="close" type="button">×</button>
+      </div>
+      <figure class="picture" id="story-art"></figure>
+      <div class="story-copy" aria-live="polite" aria-atomic="true">
+        <span id="counter" class="eyebrow"></span>
+        <h2 id="story-title" tabindex="-1"></h2>
+        <p id="story-body"></p>
+      </div>
+      <div id="actions" class="actions"></div>
+    </dialog>
+  </div>
+</body>
+</html>

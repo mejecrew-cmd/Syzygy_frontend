@@ -1,0 +1,62 @@
+[
+  {
+    "name": "entry-bean-planet-v4.webp",
+    "source": "Entrance/site/assets/entry-bean-planet-v4.webp",
+    "sha256": "5ca48c9ca1bfc7380710f74d294fe48b030207863f71472798d6519a2aa08a73",
+    "size": 152116
+  },
+  {
+    "name": "entry-1verse-universe-v2.webp",
+    "source": "Entrance/site/assets/entry-1verse-universe-v2.webp",
+    "sha256": "7768398bb3944d1933de6280d9970a795cc957959be902969c875218ef50b36c",
+    "size": 103858
+  },
+  {
+    "name": "entry-characters-v2.webp",
+    "source": "Entrance/site/assets/entry-characters-v2.webp",
+    "sha256": "c13059ae62c76a2be0dab2488b4158a0e9f68d9bee4f923897dc61d983139b27",
+    "size": 164696
+  },
+  {
+    "name": "entry-portal-fridge-v1.webp",
+    "source": "Entrance/site/assets/entry-portal-fridge-v1.webp",
+    "sha256": "98f411c2aeee927230d8d9a7455a12605b6b25a497c4cfcab22bea79b96ea9db",
+    "size": 94088
+  },
+  {
+    "name": "opening-fridge-door-v6.webp",
+    "source": "Entrance/site/assets/opening-fridge-door-v6.webp",
+    "sha256": "2d4ee23943b747cc6f105d8a1c3d307b0c569c3d248e0c53ea478c64492a5ac8",
+    "size": 233394
+  },
+  {
+    "name": "opening-arrival-v6.webp",
+    "source": "Entrance/site/assets/opening-arrival-v6.webp",
+    "sha256": "a5e03e8d5aa42793391816532a734889397bf9ba4205c09aa6793b4a9eab764f",
+    "size": 264752
+  },
+  {
+    "name": "opening-key-discovery-v2.webp",
+    "source": "Entrance/site/assets/opening-key-discovery-v2.webp",
+    "sha256": "e7280e1a22ef3a8ace276178a8f5b12d63fd6dbfa026567ec80e4490801f6cc5",
+    "size": 137292
+  },
+  {
+    "name": "opening-dinner-v6.webp",
+    "source": "Entrance/site/assets/opening-dinner-v6.webp",
+    "sha256": "f794056146d517bb2869ea59289594942c145f8da713b11b32cb0d5f620afb0b",
+    "size": 244522
+  },
+  {
+    "name": "opening-bedtime-v1.webp",
+    "source": "Entrance/site/assets/opening-bedtime-v1.webp",
+    "sha256": "258b9e639208f0de44fc2074e0007a4c196d875a509348a4b3621736f65c3854",
+    "size": 245578
+  },
+  {
+    "name": "opening-wonder-v6.webp",
+    "source": "Entrance/site/assets/opening-wonder-v6.webp",
+    "sha256": "146546c9a413fa116403e215b8951a8f14eba4d3547d71bdbcbd13614a09e56d",
+    "size": 211152
+  }
+]
