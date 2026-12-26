@@ -152,6 +152,7 @@
     <type fullname="MergeIt.Game.Windows.Dialogue.DialogueListItem/NSetting" preserve="nothing" serialized="true" />
     <type fullname="MergeIt.Game.Windows.Dialogue.DialogueWindow/NCommonSetting" preserve="nothing" serialized="true" />
     <type fullname="MergeIt.Game.Windows.Dialogue.DialogueWindow/NNormalTypeSetting" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.Windows.CharacterOutfit.CastMemberArt" preserve="nothing" serialized="true" />
     <type fullname="MergeIt.Game.UI.WakeUpPopup" preserve="nothing" serialized="true" />
   </assembly>
   <assembly fullname="MergeIt.Utils, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
