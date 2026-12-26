@@ -42,8 +42,9 @@ const assets=new Map([
   ['/index.html',['text/html','<p>Local handoff check</p>']]
 ]);
 const pending='/user/signup/pending',start='/user/signup/trial/start',email='/user/signup/trial/email';
+const starter='/user/signup/trial/starter';
 const create='/user/googleLogin/createUser',profile='/user/me';
-const api=new Set(['GET '+start,'POST '+start,'GET '+pending,'POST '+email,'POST '+create,'GET '+profile]);
+const api=new Set(['GET '+starter,'POST '+starter,'GET '+start,'POST '+start,'GET '+pending,'POST '+email,'POST '+create,'GET '+profile]);
 const requests=[],errors=[],passed=[];
 const pass=name=>{passed.push(name);console.log('PASS',name);};
 async function smoke(browser,target,width){
@@ -299,6 +300,57 @@ async function cases(browser,target,time){
   }
 
 }
+async function starterCases(browser,target,app){
+  // Existing trial accounts stay on their original policy, including no grant.
+  app.locals.starterTestPolicy=backend('./domain/signupStarter').samplePolicy();
+  const {ctx,page,begin,hit,home,check,choices,review,captured,inject,shot,el}=await smoke(browser,target,390);
+  const claims=()=>captured.filter(x=>x.path===starter&&x.method==='POST').length;
+  const actor=()=>UserModel.collection.findOne({'signupRecord.provider':'apple','signupRecord.schedule.wakeMinutes':420,
+    signupOffsetMinutes:-300});
+  await begin('apple');await hit('skip-email');await choices();await review('-300');
+  await hit('submit');await check('signed-up');
+  assert.equal((await actor()).diamonds,0);
+  await hit('launch');await check('starter-offer','B010');
+  await shot('25-offer');
+  await hit('exit');await check('choose');
+  assert.equal(claims(),0);assert.equal((await actor()).diamonds,0);
+  await home('?signup=resume');await check('signed-up');await hit('launch');await check('starter-offer');
+  inject('POST '+starter,(route,response)=>{
+    assert.equal(response.status(),200);
+    return route.fulfill({status:200,contentType:'application/json',body:'{'});
+  });
+  await hit('starter-claim');await check('starter-retry','B010');
+  await shot('26-retry');
+  assert.equal((await actor()).diamonds,30);assert.equal(claims(),1);
+  const cutoff=captured.length;
+  await hit('starter-read');await check('starter-received','B010');
+  assert.ok(captured.slice(cutoff).every(x=>x.method==='GET'));
+  assert.match(await el('main').innerText(),/30개/);
+  await shot('27-received');
+  await page.reload();await check('signed-up');
+  await hit('launch');await check('starter-received');
+  assert.equal(claims(),1);
+  inject('GET '+starter,async(route,response)=>{
+    const state=await response.json();
+    state.balance.free++;
+    return route.fulfill({json:state});
+  });
+  await hit('starter-enter');await check('starter-retry');
+  assert.equal(await page.evaluate(k=>sessionStorage.getItem(k),launchKey),null);
+  await hit('starter-read');await check('starter-received');
+  inject('GET '+starter,async(route,response)=>{
+    const state=await response.json();
+    state.receiptId='missing';
+    return route.fulfill({json:state});
+  });
+  await hit('starter-enter');await check('starter-retry');
+  assert.equal(await page.evaluate(k=>sessionStorage.getItem(k),launchKey),null);
+  await hit('starter-read');await check('starter-received');
+  const nav=page.waitForURL('**/index.html?from=signup');
+  await el('[data-action=signup-starter-enter]').click();await nav;
+  assert.equal(claims(),1);assert.equal((await actor()).diamonds,30);
+  await ctx.close();pass('390px START offer, exit, resume, lost grant response, read-only recovery, wallet mismatch and reconnect');
+}
 async function main(){
   const tmp=await mkdtempDisposable(path.join(tmpdir(),'uniz-signup-browser-'));
   let mongo,server,browser;
@@ -314,6 +366,7 @@ async function main(){
     browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_BIN,
       args:['--disable-background-networking','--disable-component-update','--no-first-run']});
     await cases(browser,target,time);
+    await starterCases(browser,target,server.app);
     assert.deepEqual(errors,[]);
     const report={passed,requests};
     if(images)fs.writeFileSync(path.join(images,'audit.json'),JSON.stringify(report,null,2)+'\n');

@@ -114,13 +114,15 @@ function reviewed(){
     notice('같은 계정으로 확인을 마쳤어요','실제 탈퇴 요청은 보내지 않았어요. 계정과 게임 기록은 그대로예요.','ok')+
     btn('return','회원 정보로','','primary'));
 }
-async function readAccount(controller){
+async function readAccount(controller,expectedWallet=null){
   const response=await fetch('/user/me',{method:'GET',mode:'same-origin',credentials:'same-origin',
     cache:'no-store',redirect:'error',signal:controller.signal});
   if(response.status===401||response.status===403)throw Error('expired');
   if(!response.ok)throw Error('offline');
   const record=(await response.json())?.user;
-  // Drop everything else, including display names and monetary fields.
+  // Never keep the user object. On a starter receipt, require a fresh wallet match.
+  if(expectedWallet&&(record?.diamonds!==expectedWallet.free||record?.pDiamonds!==expectedWallet.paid))
+    throw Error('walletChanged');
   if(record?.provider!=='qa'||record.deactivated===true||typeof record._id!=='string'||
     !/^[a-f0-9]{24}$/i.test(record._id))throw Error('invalid');
   return record._id;
@@ -245,7 +247,7 @@ function startSignup(trial,resume=false){
   },({policy,receipt})=>{
     if(receipt){
       const draft=enrol();
-      draft.policy={signupRef:receipt.finalizedSignupRef};
+      draft.policy={signupRef:receipt.finalizedSignupRef,starter:receipt.starter};
       draft.account=receipt.accountId;draft.receiptOnly=true;
       signedUp();
     }else if(resume)acceptPolicy(policy,emailStep);
@@ -522,24 +524,92 @@ async function verifyAccount(signal,draft){
     (draft.account&&draft.account!==receipt.accountId))throw Error('mismatch');
   const actor=await readAccount({signal});
   if(actor!==receipt.accountId)throw Error('mismatch');
-  return actor;
+  if(draft.policy.starter&&!receipt.starter)throw Error('starterChanged');
+  if(receipt.starter)validateStarter(receipt.starter,draft.starter||draft.policy.starter);
+  return {actor,starter:receipt.starter};
 }
 function checkResult(launch=false){
   runSignup('같은 가입 건 확인',verifyAccount,account=>{
     if(account.pending){
       acceptPolicy(account.pending,()=>reviewStep('아직 가입 대기 중이에요. 확인 후 가입을 완료해 주세요.'));return;
     }
-    enrol().account=account;
+    enrol().account=account.actor;
+    enrol().starter=account.starter;
     if(!launch){signedUp();return;}
-    try{
-      const marker=JSON.stringify({accountId:account,issuedAt:Date.now()});
-      sessionStorage.setItem(launchKey,marker);
-      if(sessionStorage.getItem(launchKey)!==marker)throw Error('storage');
-      location.assign('../index.html?from=signup');
-    }catch{
-      clearLaunch();signedUp('이 탭에서 입장 정보를 저장할 수 없어 멈췄어요. 브라우저 설정을 확인하세요.');
-    }
+    if(account.starter)readStarter();
+    else enterGame(account.actor);
   },launch?()=>signedUp('이어 갈 계정을 확인할 수 없어요. 다시 시도하세요.'):uncertain);
+}
+function enterGame(account){
+  try{
+    const marker=JSON.stringify({accountId:account,issuedAt:Date.now()});
+    sessionStorage.setItem(launchKey,marker);
+    if(sessionStorage.getItem(launchKey)!==marker)throw Error('storage');
+    location.assign('../index.html?from=signup');
+  }catch{
+    clearLaunch();signedUp('이 탭에서 입장 정보를 저장할 수 없어 멈췄어요. 브라우저 설정을 확인하세요.');
+  }
+}
+
+// B03-03. A local trial can explicitly attach a versioned proposal at signup.
+// The grant belongs to the server. A failed confirmation never triggers a second POST.
+function validateStarter(offer,expected){
+  if(offer?.ruleId!=='START'||offer.proposal!==true||!Number.isSafeInteger(offer.free)||offer.free<=0||
+     typeof offer.version!=='string'||!/^[a-zA-Z0-9._-]{1,32}$/.test(offer.version)||
+     (expected&&(expected.version!==offer.version||expected.free!==offer.free)))
+    throw Error('starterChanged');
+}
+async function starterRequest(signal,draft,claim){
+  const body=claim?JSON.stringify({signupRef:draft.policy.signupRef,version:draft.starter.version}):undefined;
+  const response=await fetch('/user/signup/trial/starter',{signal,credentials:'same-origin',mode:'same-origin',
+    cache:'no-store',redirect:'error',method:claim?'POST':'GET',body,headers:{
+      'X-Daily-Account':draft.account,...(claim?{'Content-Type':'application/json'}:{})}});
+  if(response.status===401||response.status===403)throw Error('expired');
+  const result=await response.json();
+  if(!response.ok)throw Error(result?.error?.code||'offline');
+  if(result?.accountId!==draft.account||result.signupRef!==draft.policy.signupRef)throw Error('mismatch');
+  validateStarter(result,draft.starter);
+  const ok=n=>Number.isSafeInteger(n)&&n>=0;
+  const granted=result.status==='granted';
+  if(!ok(result.balance?.paid)||!ok(result.balance?.free)||
+      (granted?(!ok(result.grantedAt)||!validSignupRef(result.receiptId)):
+      (result.status!=='pending'||result.grantedAt!==null||result.receiptId!==null||claim)))
+    throw Error('offline');
+  return result;
+}
+function starterFailure(){
+  screen('B010','starter-retry',signupHeader('첫 선물 확인','지급 내역 확인')+
+    notice('잔액과 지급 내역을 확인하지 못했어요','같은 계정의 기록을 다시 확인해 주세요. 다시 조회할 때는 선물을 지급하지 않아요.','alert')+
+    btn('signup-starter-read','다시 조회','','primary')+btn('signup-exit','입장 화면으로'));
+}
+function showStarter(result){
+  const granted=result.status==='granted';
+  const action=granted?'signup-starter-enter':'signup-starter-claim';
+  screen('B010',granted?'starter-received':'starter-offer',
+    signupHeader(granted?'첫 선물을 받았어요':'첫 선물이 도착했어요','가입 선물 검수안')+
+    notice('무료 다이아 '+result.free+'개',granted?
+      '지급 내역과 현재 잔액을 확인했어요. 다시 접속해도 같은 선물을 두 번 주지 않아요.':
+      '가입한 계정에 한 번만 드려요. 지금 나가도 다음 입장에서 확인할 수 있어요.',granted?'ok':'')+
+    pair('현재 무료 다이아',result.balance.free+'개')+pair('현재 유료 다이아',result.balance.paid+'개')+
+    '<p>임시 서버에서만 적용하는 제안입니다.</p>'+
+    btn(action,granted?'게임으로':'첫 선물 받기','','primary')+btn('signup-exit','입장 화면으로'));
+}
+function readStarter(action='read'){
+  const draft=enrol();
+  if(!draft?.trial||!draft.starter||!draft.account)return;
+  runSignup('계정과 첫 지급 내역 대조',async signal=>{
+    const current=await verifyAccount(signal,draft);
+    if(current.actor!==draft.account||!current.starter)throw Error('mismatch');
+    const issued=action==='claim'?await starterRequest(signal,draft,true):null;
+    const result=await starterRequest(signal,draft,false);
+    if(issued&&issued.receiptId!==result.receiptId)throw Error('starterChanged');
+    if(action!=='read'&&result.status!=='granted')throw Error('offline');
+    if(await readAccount({signal},result.balance)!==draft.account)throw Error('mismatch');
+    return result;
+  },result=>{
+    if(action==='enter')enterGame(draft.account);
+    else showStarter(result);
+  },starterFailure);
 }
 function failedSignup(reason){
   switch(reason){
@@ -610,6 +680,9 @@ function signupAct(action,value){
   if(step==='schedule'&&action==='signup-review'){readTimes();reviewStep();return;}
   if(step==='review-signup'&&action==='signup-submit'){submitSignup();return;}
   if(step==='unconfirmed'&&action==='signup-result'){checkResult();return;}
+  if(step==='starter-retry'&&action==='signup-starter-read'){readStarter();return;}
+  if(step==='starter-offer'&&action==='signup-starter-claim'){readStarter('claim');return;}
+  if(step==='starter-received'&&action==='signup-starter-enter'){readStarter('enter');return;}
   if(step==='signed-up'){
     if(draft.trial&&action==='signup-launch'&&draft.account)checkResult(true);
     if(!draft.trial&&action==='signup-member'){delete context.signup;check(profile);}
@@ -627,7 +700,11 @@ function begin(provider){
   check(challenge);
 }
 function cancel(){
-  if(enrol()){if(operation)signupExit();else signupBack();return;}
+  if(enrol()){
+    if(operation||app.dataset.status.startsWith('starter-'))signupExit();
+    else signupBack();
+    return;
+  }
   const {screen:code,status:step}=app.dataset;
   if(code==='B004')return;
   if(code==='B005'){entrance();return;}
