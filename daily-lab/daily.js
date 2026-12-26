@@ -111,7 +111,7 @@ function speak(){
     dismissSpeech();
     if(!speech||!garden()||!state||hidden||document.hidden||!document.hasFocus()||sheet.open||blocked||unconfirmed)return;
     const p=gardenPlot(),node=$('#helper-speech');
-    if(!p?.helper||p.helper!==p.member||!node)return;
+    if(!p?.helper||!Object.hasOwn(members,p.helper)||!node)return;
     const key=p.helper,source=app.querySelector('[data-action="plot"][aria-pressed="true"]');
     if(!source||Number(source.dataset.value)!==p.plot)return;
     const win=state.meal.windows.find(w=>w.closesAt>state.serverTime&&!w.completed);
@@ -149,6 +149,11 @@ function button(action,html,value='',style='',enabled=true,attrs='') {
     return `<button type="button" data-action="${action}" data-value="${esc(value)}" class="${style}"${enabled ? '' : ' disabled'} ${attrs}>${html}</button>`;
 }
 const message={
+ GARDEN_ALREADY_PLACED:'다른 밭에서 도움을 마친 뒤 다시 맡겨 주세요.',GARDEN_NOT_PLACED:'이미 도움을 마친 멤버예요.',
+ GARDEN_RECIPE_REQUIRED:'먼저 재료를 정하거나 멤버에게 맡겨 주세요.',GARDEN_ALREADY_OPEN:'이미 열린 밭이에요.',
+ GARDEN_PRICE_CHANGED:'개방 가격이 바뀌었어요. 다시 확인해 주세요.',GARDEN_BALANCE_CHANGED:'잔액이 바뀌었어요. 다시 확인해 주세요.',
+ GARDEN_ID_REUSED:'이전 요청과 달라요. 저장된 밭과 잔액을 확인해 주세요.',GARDEN_NO_FUNDS:'다이아가 부족해요.',
+ GARDEN_EXPANSION_DISABLED:'지금은 추가 밭을 열 수 없어요. 기존 밭은 계속 사용할 수 있어요.',
  GARDEN_TRAVELLING:'여행 중이에요. 귀환석으로 돌아온 뒤 다시 맡겨 주세요.',
  GARDEN_RELOAD:'다른 창에서 변경한 내용을 다시 불러왔어요.', GARDEN_AWAITING_CLAIM:'먼저 수확한 재료를 받아 주세요.',
  GARDEN_DRAW_FIRST:'완성된 재료 조각부터 꺼내 주세요.',GARDEN_RECIPE:'이 멤버의 식재료로 골라 주세요.',
@@ -187,15 +192,112 @@ function lock(on) {
 // Everything below is document-local. A catalog, a meal id and an admission are distinct.
 let account=null, generation=0, checked=-1, unconfirmed=null, blocked=false;
 const gardenRoute='/daily/garden';
+// Cross-client recovery on this origin. Only an entry UUID and its meal name
+// survive a document. A live tab retains its exclusive Web Lock until it exits.
+const visits=new Map();
+async function visitPrefix(session){
+    try{
+        if(!local||!session||!navigator.locks?.request||!crypto.subtle)return null;
+        const apiOrigin=new URL(gardenRoute,location.href).origin;
+        const bytes=new TextEncoder().encode(apiOrigin+'\n'+session.id);
+        const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+        return 'uniz.meal.visit.v1.'+Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('')+'.';
+    }catch{return null;}
+}
+function visitLock(key){
+    return new Promise(resolve=>{
+        try{
+            navigator.locks.request(key,{mode:'exclusive',ifAvailable:true},lock=>{
+                if(!lock){resolve(null);return;}
+                // The caller receives the release function, not a transferable token.
+                return new Promise(release=>resolve(release));
+            }).catch(()=>resolve(null));
+        }catch{resolve(null);}
+    });
+}
+function removeVisit(key,mealId){
+    try{if(localStorage.getItem(key)===mealId)localStorage.removeItem(key);}catch{/* Storage unavailable. */}
+}
+function endVisit(mealId,confirmed=true){
+    const visit=visits.get(mealId);
+    if(!visit)return;
+    if(confirmed)removeVisit(visit.key,mealId);
+    visits.delete(mealId);
+    visit.release();
+}
+async function holdVisit({session,mealId,cmd}){
+    const prefix=await visitPrefix(session);
+    if(!prefix)return;
+    const key=prefix+cmd.requestId,release=await visitLock(key);
+    if(!release)return;
+    if(hidden||session!==account){release();return;}
+    try{
+        localStorage.setItem(key,mealId);
+        visits.set(mealId,{key,release});
+    }catch{release();}
+}
+async function recoverVisits(){
+    const session=account,prefix=await visitPrefix(session);
+    if(!prefix||hidden||session!==account)return;
+    let keys;
+    try{keys=Object.keys(localStorage).filter(k=>k.startsWith(prefix));}catch{return;}
+    for(const key of keys){
+        if(hidden||session!==account)return;
+        const entryId=key.slice(prefix.length);
+        if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(entryId))continue;
+        const release=await visitLock(key);
+        if(!release)continue;
+        try{
+            let mealId;
+            try{mealId=localStorage.getItem(key);}catch{continue;}
+            if(!/^\d{4}-\d{2}-\d{2}:(breakfast|lunch|dinner)$/.test(mealId)||hidden||session!==account)continue;
+            // The first snapshot can predate the former lock owner's last write.
+            await verifyAccount(session);
+            const fresh=await request();
+            checkView(fresh);
+            if(hidden||session!==account)return;
+            absorb(fresh);
+            if(!fresh.meal.boards.some(b=>b.mealId===mealId&&b.openTabs>0)){
+                // An enter may be in flight during a hard reload. Keep its key for
+                // another refresh until the entry window has passed.
+                if(!fresh.meal.windows.some(w=>w.mealId===mealId&&w.canEnter))removeVisit(key,mealId);
+                continue;
+            }
+            const cmd={action:'mealRecover',entryId,mealId,revision:fresh.revision,requestId:crypto.randomUUID()};
+            try{
+                const next=await request(cmd,gardenRoute,true);
+                if(next?.revision<=cmd.revision||next?.mealResult?.mealId!==mealId||next.mealResult.completed!==false)
+                    throw new Error('OFFLINE');
+                absorb(next);
+                removeVisit(key,mealId);
+            }catch(e){
+                if(e.message==='AUTH')throw e;
+                await verifyAccount(session);
+                absorb(await request());
+                if(e.rejected&&e.message==='MEAL_NOT_OPEN'){
+                    // A peer can already be eating while this entry is still being saved.
+                    // Keep this ID until cutoff, without blocking recovery of other visits.
+                    if(!state.meal.windows.some(w=>w.mealId===mealId&&w.canEnter))removeVisit(key,mealId);
+                    continue;
+                }
+                // A lost reply cannot justify closing another admission. Keep the
+                // same entry ID until a later refresh can confirm its own outcome.
+                if(!state.meal.boards.some(b=>b.mealId===mealId&&b.openTabs>0))removeVisit(key,mealId);
+                return;
+            }
+        }finally{release();}
+    }
+}
 function changed(){generation++;}
 function forget(){
     dismissSpeech();speechTurns.clear();
     cancelAgendaTimer();
     changed();checked=-1;account=null;unconfirmed=null;state=null;agenda=null;
+    for(const id of visits.keys())endVisit(id,false);
     opened.clear();current='';owner='';selected=null;draft='';preview='';plot=1;page='garden';
     chosenDay='';showDates=false;drag=null;lastFocus=null;makeupDialog=null;shopWaiting=false;
     pendingClaims=null;rewardDialog=null;changedRewards.clear();
-    book=null;bookView=null;
+    book=null;bookView=null;opening=null;
     sheet.querySelector('.diamond-help')?.remove();
     catalog.clear();material.clear();steps.clear();pictures=null;unavailable.clear();
     clearTimeout(timer);$('#toast').textContent='';$('#sheet-body').textContent='';
@@ -212,14 +314,15 @@ async function readJson(body,route){
     opt.signal=controller.signal;
     try{
         const response=await fetch(route,opt);
-        if(response.status===401||response.status===403)throw new Error('AUTH');
+        const quoteDenied=response.status===403&&route===gardenRoute&&body?.action==='unlockPlot';
+        if(response.status===401||(response.status===403&&!quoteDenied))throw new Error('AUTH');
         let payload;
-        try{payload=await response.json();}catch{throw new Error('OFFLINE');}
+        try{payload=await response.json();}catch{throw new Error(quoteDenied?'AUTH':'OFFLINE');}
         if(!response.ok){
             const code=payload?.error?.code;
-            if(code==='UNAUTHENTICATED'||code==='AUTH')throw new Error('AUTH');
+            if(code==='UNAUTHENTICATED'||code==='AUTH'||(quoteDenied&&code!=='GARDEN_NO_FUNDS'))throw new Error('AUTH');
             // Only a structured client rejection proves that this write failed.
-            if(code&&[400,404,409,422].includes(response.status)){
+            if(code&&(quoteDenied||[400,404,409,422].includes(response.status))){
                 const error=new Error(code);error.rejected=true;throw error;
             }
             throw new Error('OFFLINE');
@@ -242,7 +345,8 @@ async function verifyAccount(expected=account){
 // Ordinary commands use the current document generation. Recheck the server on a session
 // boundary, on delayed responses, and on both sides of an ambiguous replay.
 async function request(body=null,route=gardenRoute,replay=false){
-    if(!account||checked!==generation)await verifyAccount();
+    const purchase=body?.action==='unlockPlot';
+    if(purchase||!account||checked!==generation)await verifyAccount();
     const expected=account, at=generation, started=performance.now();
     let payload, rejection;
     try{payload=await readJson(body,route);}
@@ -251,14 +355,47 @@ async function request(body=null,route=gardenRoute,replay=false){
         rejection=e;
     }
     if(expected!==account)throw new Error('AUTH');
-    if(replay||generation!==at||performance.now()-started>1500)await verifyAccount(expected);
+    if(purchase||replay||generation!==at||performance.now()-started>1500)await verifyAccount(expected);
     if(rejection)throw rejection;
     return payload;
+}
+const isOpen=p=>!!p&&(p.opened===undefined?!!p.member:p.opened===true);
+const extension=n=>Number.isInteger(n)&&n>=6&&n<=12;
+const amount=n=>Number.isSafeInteger(n)&&n>=0;
+function checkExpansion(next){
+    const e=next.expansion;
+    if(e==null)return; // The legacy profile has no quotes or per-plot flags.
+    if(e.accountId!==account?.id)throw new Error('AUTH');
+    const bad=()=>{throw new Error('OFFLINE');};
+    if(typeof e.version!=='string'||!e.version||!amount(e.paid)||!amount(e.free)||!amount(e.paid+e.free)||
+       !Array.isArray(e.prices)||!Array.isArray(e.receipts)||next.plots.length!==12)bad();
+    const plots=new Set(),prices=new Set(),receipts=new Set(),ids=new Set();
+    for(const p of next.plots){
+        if(!p||!Number.isInteger(p.plot)||p.plot<1||p.plot>12||plots.has(p.plot)||typeof p.opened!=='boolean'||
+           (!extension(p.plot)&&!p.opened))bad();
+        plots.add(p.plot);
+    }
+    for(const x of e.prices){
+        if(!x||!extension(x.plot)||prices.has(x.plot)||!amount(x.price)||!x.price)bad();
+        prices.add(x.plot);
+    }
+    for(const r of e.receipts){
+        if(!r||!extension(r.plot)||receipts.has(r.plot)||typeof r.requestId!=='string'||!r.requestId||ids.has(r.requestId)||
+           !amount(r.price)||!r.price||!amount(r.paid)||!amount(r.free)||r.paid+r.free!==r.price||
+           !amount(r.openedAt)||typeof r.version!=='string'||!r.version||!isOpen(next.plots.find(p=>p.plot===r.plot)))bad();
+        receipts.add(r.plot);ids.add(r.requestId);
+    }
+}
+function openingRecorded(view,cmd){
+    return view.revision>cmd.revision&&view.expansion?.accountId===cmd.accountId&&
+        view.expansion.receipts.some(r=>r.requestId===cmd.requestId&&r.plot===cmd.plot&&r.version===cmd.version&&
+            r.price===cmd.price&&r.paid===Math.min(cmd.paid,cmd.price)&&r.free===cmd.price-r.paid);
 }
 function checkView(next){
     if(!next||!Number.isSafeInteger(next.revision)||next.revision<0||next.revision<(state?.revision??0)||
        !Array.isArray(next.meal?.windows)||!next.meal.windows.length||!Array.isArray(next.meal.boards)||!Array.isArray(next.meal.results)||
        !Array.isArray(next.plots)||!Array.isArray(next.board))throw new Error('OFFLINE');
+    checkExpansion(next);
 }
 function absorb(next,entry=null){
     checkView(next);
@@ -266,6 +403,10 @@ function absorb(next,entry=null){
     if(entry){
         if(entry.session!==account||entry!==unconfirmed)throw new Error('AUTH');
         if(next.revision<=command.revision)throw new Error('OFFLINE');
+        if(command.action==='unlockPlot'){
+            if(!openingRecorded(next,command))throw new Error('OFFLINE');
+            plot=command.plot;
+        }
         if(entry.mealId&&(reply?.mealId!==entry.mealId||reply.completed!==(command.action==='mealFinish')))throw new Error('OFFLINE');
     }
     if(command?.action==='mealEnter'){
@@ -279,11 +420,12 @@ function absorb(next,entry=null){
     state=next;receivedStateAt=performance.now();
     book=readBook(next.meal);
     if(['mealLeave','mealFinish'].includes(command?.action)){
+        endVisit(command.mealId);
         opened.delete(command.mealId);
         current='';owner='';
     }
     for(const id of opened.keys()){
-        if(!state.meal.boards.some(b=>b.mealId===id&&b.openTabs>0))opened.delete(id);
+        if(!state.meal.boards.some(b=>b.mealId===id&&b.openTabs>0)){opened.delete(id);endVisit(id);}
     }
     if(!opened.has(current))current='';
     const b=board();
@@ -292,7 +434,8 @@ function absorb(next,entry=null){
     if(command?.action==='harvest'){
         plot=state.plots.find(p=>p.pending&&p.plot===plot)?.plot??state.plots.find(p=>p.pending)?.plot??plot;
     }
-    if(command&&['select','place','draw'].includes(command.action))draft='';
+    if(!isOpen(gardenPlot())){plot=1;draft='';}
+    if(command&&['select','place','placeAt','unlockPlot','draw'].includes(command.action))draft='';
     if(command||!cells()[selected])selected=null;
 }
 async function sync(retryDay=true){
@@ -334,7 +477,10 @@ async function submit(entry,replay=false){
     let next;
     try{next=await request(entry.cmd,gardenRoute,replay);}
     catch(e){
-        if(e.rejected&&entry===unconfirmed)unconfirmed=null;
+        if(e.rejected&&entry===unconfirmed){
+            if(entry.cmd.action==='mealEnter')endVisit(entry.mealId);
+            unconfirmed=null;
+        }
         throw e;
     }
     absorb(next,entry);
@@ -350,6 +496,15 @@ async function reconcile(onExit=false){
     await verifyAccount(entry.session);
     checkView(fresh);
     const {cmd,mealId}=entry;
+    if(cmd.action==='unlockPlot'){
+        // A delayed debit may still be in flight. Never repeat a purchase on a timeout,
+        // a page hide or a manual refresh. Only the account's matching receipt confirms it.
+        const recorded=!!openingRecorded(fresh,cmd);
+        absorb(fresh,recorded?entry:null);
+        selected=null;
+        unconfirmed=null;
+        return recorded;
+    }
     const changedRevision=fresh.revision>cmd.revision;
     const hasBoard=fresh.meal.boards.some(b=>b.mealId===mealId&&b.openTabs>0);
     const terminal=fresh.meal.results.some(r=>r.mealId===mealId);
@@ -362,6 +517,7 @@ async function reconcile(onExit=false){
         return submit(entry,true);
     // Never rebase an uncertain supply/plate on another tab's newer account revision.
     absorb(fresh);
+    if(entering)endVisit(mealId,terminal);
     selected=null;
     unconfirmed=null;
     return false;
@@ -384,6 +540,7 @@ async function run(action='',args={},automatic=false){
             }else if(!action){
                 const session=account;
                 await sync();
+                if(!automatic&&!hidden&&page!=='day')await recoverVisits();
                 if(automatic&&!hidden)await verifyAccount(session);
             }
             else{
@@ -391,6 +548,10 @@ async function run(action='',args={},automatic=false){
                 const mealId=action==='mealEnter'?state.meal.windows.find(w=>w.slot===cmd.slot)?.mealId:cmd.mealId;
                 if(action==='mealEnter'&&(!mealId||opened.has(mealId)))throw new Error('MEAL_NOT_OPEN');
                 const entry=Object.freeze({cmd,mealId,session:account});
+                if(action==='mealEnter'){
+                    await holdVisit(entry);
+                    if(hidden||account!==entry.session){endVisit(mealId);return;}
+                }
                 unconfirmed=entry;
                 try{committed=await submit(entry);}
                 catch(e){
@@ -404,11 +565,13 @@ async function run(action='',args={},automatic=false){
             blocked=false;render();
             if(!action)return;
             if(!committed){
-                if(action==='mealFinish'&&state.meal.results.some(r=>r.mealId===target&&r.completed))completion(target);
+                if(action==='unlockPlot')toast('개방 내역을 확인하지 못했어요. 다시 청구하지 않았어요. 새로고침으로 확인해 주세요.');
+                else if(action==='mealFinish'&&state.meal.results.some(r=>r.mealId===target&&r.completed))completion(target);
                 else toast('서버에 저장된 최신 상태를 확인했어요.');
                 return;
             }
-            const text={activate:'재배를 시작했어요.',place:'멤버가 밭을 돌보고 있어요.',release:'멤버가 쉬러 갔어요.',
+            const text={unlockPlot:'밭이 열렸어요. 재료를 고르거나 멤버에게 맡겨 보세요.',placeAt:'멤버가 밭을 돌보기 시작했어요.',
+                activate:'재배를 시작했어요.',place:'멤버가 밭을 돌보고 있어요.',release:'멤버가 쉬러 갔어요.',
                 select:gardenPlot().nextRecipe?'다음 생산 재료를 예약했어요.':'재배 재료를 정했어요.',
                 harvest:'재료를 수확했어요. 수령하면 재료함에 담겨요.',claim:'재료함에 담았어요.',
                 mealSwap:'교체한 주문과 재료함을 확인해 주세요.',mealLeave:'식탁에서 나왔어요.',mealPlate:'한 접시를 올렸어요.'}[action];
@@ -416,14 +579,23 @@ async function run(action='',args={},automatic=false){
                 [...book.names].filter(([id])=>!previousBook.names.has(id)):[];
             if(found.length===1)toast('새 단계 발견 · '+found[0][1]);
             else if(text)toast(text);
-            if(action==='place'&&requestGeneration===generation)speak();
+            if((action==='place'||action==='placeAt')&&requestGeneration===generation)speak();
             if(action==='mealFinish'&&state.mealResult?.completed)completion(state.mealResult.mealId);
         }catch(e){
             if(e.message==='AUTH'){fail('AUTH');return;}
             if(hidden)return;
             if(unconfirmed||!action){fail(e.message);return;}
-            if(e.message==='MEAL_NOT_OPEN'&&action!=='mealEnter'){opened.delete(current);current='';}
-            try{await sync();blocked=false;if(!hidden){render();toast(message[e.message]??message.OFFLINE);}}
+            if(e.message==='MEAL_NOT_OPEN'&&action!=='mealEnter'){endVisit(current);opened.delete(current);current='';}
+            try{
+                await sync();blocked=false;
+                if(!hidden){
+                    render();
+                    const reason=message[e.message]??message.OFFLINE;
+                    if(action==='unlockPlot'&&['GARDEN_PRICE_CHANGED','GARDEN_BALANCE_CHANGED','GARDEN_RELOAD','GARDEN_NO_FUNDS'].includes(e.message)&&
+                        !isOpen(state.plots.find(x=>x.plot===args.plot)))reviewOpening(args.plot,reason);
+                    else toast(reason);
+                }
+            }
             catch(reload){fail(reload.message);}
         }finally{
             lock(false);
@@ -458,9 +630,11 @@ async function leaveOnHide(){
                 try{
                     const result=await request(cmd,gardenRoute,i>0);
                     rev=result.revision;
+                    if(result.mealResult?.mealId===mealId&&result.mealResult.completed===false)endVisit(mealId);
                     break;
                 }catch(e){
                     if(e.message==='AUTH')return;
+                    if(e.rejected&&e.message==='MEAL_NOT_OPEN')endVisit(mealId);
                     if(!e.rejected)checked=-1;
                     if(e.rejected){
                         if(e.message!=='GARDEN_RELOAD')break;
@@ -581,16 +755,73 @@ function field() {
     ${button(garden()?'harvest':'mealPlate',garden()?'수확':'한 접시 올리기','','primary',ready()>=0)}
     </div></section>`;
 }
+const priceOf=n=>state.expansion?.prices.find(x=>x.plot===n)?.price;
+let opening=null;
+function reviewOpening(n,notice=''){
+    const p=state.plots.find(x=>x.plot===n);
+    if(!extension(n)||isOpen(p))return;
+    opening=null;
+    const price=priceOf(n),e=state.expansion;
+    const note=notice?`<p class="plot-warning" role="alert">${esc(notice)}</p>`:'';
+    if(!p||!e||!price)return popup(`${n}번 밭 · 잠김`,`${note}<p>아직 개방 가격이 정해지지 않았어요. 가격이 등록되면 이곳에서 확인할 수 있어요.</p>
+        <div class="actions">${button('dismiss','닫기')}${button('quoteAgain','다시 확인',n,'mint')}</div>`);
+    const {accountId,version,paid,free}=e;
+    const paidPart=Math.min(paid,price),freePart=price-paidPart,short=freePart-free;
+    if(short<=0)opening={view:state,args:Object.freeze({plot:n,accountId,version,price,paid,free})};
+    popup(`${n}번 밭 열기`,`${note}
+        <div class="feature plot-cost">${icon('sprout')}<div><small>검수용 임시 가격</small>
+        <h3>${price}D</h3><p>빈 밭 한 곳이 계속 열려요.</p></div></div>
+        <div class="plot-bill"><div class="row"><b>보유</b><span>유료 ${paid}D · 무료 ${free}D</span></div>
+        ${short>0?`<p class="plot-warning">개방하려면 ${short}D가 더 필요해요.</p>`:
+          `<div class="row"><b>차감</b><span>유료 ${paidPart}D · 무료 ${freePart}D</span></div>
+           <div class="row line"><b>남는 금액</b><span>유료 ${paid-paidPart}D · 무료 ${free-freePart}D</span></div>`}</div>
+        <small>유료 다이아부터 사용해요. 검수용 잔액에만 반영돼요.</small>
+        <div class="actions">${button('dismiss','취소')}${short>0?button('quoteAgain','다시 확인',n,'mint'):button('unlockPlot',`${price}D로 열기`,n,'primary')}</div>`);
+}
+async function reloadOpening(n){
+    await run();
+    if(!hidden&&!blocked&&state&&!unconfirmed){
+        if(isOpen(state.plots.find(x=>x.plot===n)))toast(message.GARDEN_ALREADY_OPEN);
+        else reviewOpening(n);
+    }
+}
+const assigned=key=>state.plots.find(x=>x.helper===key);
+function chooseHelper(p){
+    if(!extension(p.plot)||!isOpen(p)||p.helper||p.available||p.pending)return;
+    const list=Object.keys(members).map(key=>{
+        const other=assigned(key);
+        return button('placeAt',`${member(key)}<b>${esc(who(key))}</b><small>${other?other.plot+'번 밭 돌보는 중':'맡기기'}</small>`,key,'plot-helper',!other);
+    }).join('');
+    popup(`${p.plot}번 밭 돌보기`,`
+        <p>선택한 멤버의 식사 주문에 맞춰 재료를 정하고 재배를 시작해요.${p.charge?' 남은 조각을 모두 꺼낸 뒤 재료가 바뀌어요.':''}</p>
+        <div class="plot-helpers">${list}</div>
+        <small>여행 중에는 맡길 수 없어요. 다른 밭을 돌보는 멤버는 그 밭에서 도움을 먼저 마쳐 주세요.</small>
+        ${button('dismiss','취소')}`);
+}
+function plotTile(x,p){
+    const n=x.plot,locked=!isOpen(x),actor=x.helper||x.member,price=priceOf(n);
+    const label=locked?'잠김':actor?who(actor):x.recipe?'자유 밭':'빈 밭';
+    const info=locked?(price?price+'D':'가격 미정'):x.pending?'수령 대기':x.charge||x.available?'꺼내기':
+        x.active?(x.helper?'돌보는 중':'재배 중'):x.recipe?'준비':'재료 선택';
+    const badge=locked?icon('plot-lock'):actor?member(actor):icon(x.recipe?'sprout':'seed');
+    return button('plot',`<span class="plot-no">${n}</span>${badge}<span><b>${esc(label)}</b><small>${info}</small></span>`,n,
+        `choice${locked?' locked':''}`,true,`aria-label="${n}번 밭 · ${esc(label)} · ${info}" `+
+        (locked?'aria-haspopup="dialog"':`aria-pressed="${p.plot===n}"`));
+}
 function currentMenu(p){
+    const held=p.pending||p.charge&&p.helper;
     const win=state.meal.windows.find(w=>w.slot===preview)??state.meal.windows.find(w=>w.canEnter)??state.meal.windows.find(w=>w.opensAt>state.serverTime)??state.meal.windows[0];
     const goal=win?.recipes.map(k=>catalog.get(k)).find(r=>r?.member===p.member);
-    const options=[...catalog.values()].filter(r=>r.member===p.member);
+    const options=[...catalog.values()].filter(r=>!p.member||r.member===p.member);
     const target=options.find(r=>r.id===draft)?.id??p.nextRecipe??p.recipe;
+    const option=r=>`<option value="${esc(r.id)}" ${r.id===target?'selected':''}>${esc(r.name)} 재료${win?.recipes.includes(r.id)?' · '+times[win.slot]+' 주문':''}</option>`;
+    const menu=p.member?options.map(option).join(''):Object.keys(members).map(key=>
+        `<optgroup label="${esc(who(key))}">${options.filter(r=>r.member===key).map(option).join('')}</optgroup>`).join('');
     return `<div class="recipe">
-    <label for="recipe">재배할 재료</label>
-    <select id="recipe">${options.map(r=>`<option value="${esc(r.id)}" ${r.id===target?'selected':''}>${esc(r.name)} 재료${goal?.id===r.id?' · '+times[win.slot]+' 주문':''}</option>`).join('')}</select>
-    ${button('select',p.active||p.charge?'다음 재배 예약':'재료 선택','','',!p.pending)}
-    </div>${goal?`<div class="row menu"><span>${times[win.slot]} 주문 · <strong>${esc(goal.name)}</strong></span>${button('target','주문에 맞추기',goal.id,'link',!p.pending)}</div>`:''}`;
+    <label for="recipe">재배할 재료${p.member?'':' · 전체 식단'}</label>
+    <select id="recipe" ${held?'disabled':''}>${target?'':'<option value="" disabled selected>재료를 골라 주세요</option>'}${menu}</select>
+    ${button('select',p.active||p.charge?'다음 재배 예약':'재료 선택','','',!held&&!!target)}
+    </div>${goal?`<div class="row menu"><span>${times[win.slot]} 주문 · <strong>${esc(goal.name)}</strong></span>${button('target','주문에 맞추기',goal.id,'link',!held)}</div>`:''}`;
 }
 function harvestBoxPanel() {
     const b=state.harvestBoxes;
@@ -613,31 +844,38 @@ function harvestBoxPanel() {
       ${result}${controls}</div>`;
 }
 function gardenPanel() {
-    const p=gardenPlot(), unlocked=state.plots.filter(p=>p.member);
-    const plots=unlocked.map(x=>button('plot',`${member(x.member)}<b>${esc(who(x.member))}</b><small>${x.pending?'수령 대기':x.charge||x.available?'꺼내기':x.active?'재배 중':'준비'}</small>`,x.plot,'choice',true,`aria-pressed="${p.plot===x.plot}"`)).join('');
-    const pendingClaim=state.plots.filter(x=>x.pending).map(x=>`<div class="receipt row"><strong>${esc(mat(x.pending.material))} × ${x.pending.qty}</strong>
+    const p=gardenPlot(),unlocked=state.plots.filter(isOpen).length;
+    const plots=Array.from({length:12},(_,i)=>plotTile(state.plots.find(x=>x.plot===i+1)??{plot:i+1},p)).join('');
+    const pendingClaim=state.plots.filter(x=>x.pending).map(x=>`<div class="receipt row"><strong>${x.plot}번 · ${esc(mat(x.pending.material))} × ${x.pending.qty}</strong>
     ${button('claim','수령',x.plot,'primary')}</div>`).join('');
-    const draw=p.charge>0||p.available>0;
-    let text=p.charge?`남은 조각 ${p.charge}개`:p.available?`수확 가능 · 재료 ${p.available}개`:p.active?`다음 생산까지 ${pretty(p.untilNextMs)}`:'재료를 고르고 재배를 시작해요.';
+    const draw=p.charge>0||p.available>0,actor=p.helper||p.member;
+    const r=catalog.get(p.recipe),first=r?.steps[0];
+    const other=p.member&&!p.helper&&assigned(p.member);
+    const text=p.pending?'수확한 재료를 먼저 받아 주세요.':p.charge?`남은 조각 ${p.charge}개`:p.available?`꺼내기 가능 · 재료 ${p.available}개`:
+        p.active?`다음 생산까지 ${pretty(p.untilNextMs)}`:r?'재배를 시작해 조각을 모아 보세요.':'전체 식단에서 무작위로 시작하거나 직접 재료를 고르세요.';
+    const receipt=state.expansion?.receipts.find(x=>x.plot===p.plot);
     return `<div class="layout">
     <section class="panel work">
-    <div class="row"><h2>멤버의 밭</h2><small>${unlocked.length}곳 열림 · ${state.plots.length-unlocked.length}곳 잠김</small></div>
-    <div class="choices">${plots}</div>
+    <div class="row"><h2>멤버의 밭</h2><small>${unlocked}곳 열림 · ${12-unlocked}곳 잠김</small></div>
+    <div class="choices plot-map" role="group" aria-label="밭 선택">${plots}</div>
     ${speechMode?'<div class="speech-well" role="status" aria-atomic="true"><div id="helper-speech" hidden></div><small>대사 시안 · 미승인</small></div>':''}
-    <div class="feature ${esc(p.member)}">
-      ${tile(catalog.get(p.recipe)?.steps[0],icon('sprout'))}<div><small>${p.plot}번 밭 · ${esc(who(p.member))}${p.helper?'와 함께':''}</small><h3>${esc(stageName(catalog.get(p.recipe)?.steps[0])??food(p.recipe)+' 재료')}</h3>
-      <p>${esc(text)}</p></div>
+    <div class="feature ${esc(actor)}" id="plot-detail" aria-live="polite">
+      ${r?tile(first,icon('sprout')):icon('seed')}<div><small>${p.plot}번 밭 · ${actor?esc(who(actor)):'자유 재배'}${p.helper?'와 함께':''}</small>
+      <h3>${r?esc(stageName(first)??r.name+' 재료'):'빈 밭'}</h3><p>${esc(text)}</p></div>
     </div>
     ${pendingClaim}
-    ${harvestBoxPanel()}
     <div class="actions">
     ${p.active?button('draw','조각 꺼내기','','primary',draw&&!p.pending&&state.board.includes(null)):
-              button('activate','재배 시작','','primary',!p.pending)}
-    ${button(p.helper?'release':'place',p.helper?'도움 마치기':'돌보기 맡기기','','',!p.pending&&(p.helper||!p.available))}
+              button('activate',r?'재배 시작':'무작위 재배','','primary',!p.pending&&(!!r||extension(p.plot)&&isOpen(p)))}
+    ${p.helper?button('release','도움 마치기','','',!p.pending):
+        button(p.member?'place':'chooseHelper','돌보기 맡기기','','',!p.pending&&!p.available&&!other)}
     </div>
-    ${!p.helper?'<small>돌보기를 맡기면 다음 식사 일정의 주문 재료가 자동으로 선택돼요.</small>':''}
+    ${!p.helper?`<small>${other?`${esc(who(p.member))}는 ${other.plot}번 밭을 돌보고 있어요. 그곳에서 도움을 먼저 마쳐 주세요.`:
+        p.available?'조각을 먼저 꺼낸 뒤 멤버에게 맡길 수 있어요.':'돌보기를 맡기면 식사 일정에 맞춰 주문 재료가 자동으로 선택돼요.'}</small>`:''}
     ${currentMenu(p)}
     ${p.nextRecipe?`<p class="note">지금 조각을 다 꺼낸 뒤 ${esc(food(p.nextRecipe))} 재료로 바뀌어요.</p>`:''}
+    ${receipt?`<small class="plot-record">개방 완료 · 검수용 ${receipt.price}D 사용 (유료 ${receipt.paid}D · 무료 ${receipt.free}D)</small>`:''}
+    ${harvestBoxPanel()}
     <div class="lesson"><b>수확하는 법</b><span>같은 재료의 같은 단계끼리 합쳐 ${state.terminalStage}단계가 되면 수확하세요. 수령한 재료는 식사 준비에 쓸 수 있어요.</span></div>
     </section>${field()}</div>`;
 }
@@ -1458,7 +1696,19 @@ function act(el) {
         }
         break;
     case 'payAll':return doDay('rewards',batchClaims());
-    case 'plot':plotAt(v);speak();break;
+    case 'plot':{
+        const n=Number(v);
+        if(!isOpen(state.plots.find(x=>x.plot===n)))return reviewOpening(n);
+        plotAt(n);speak();break;}
+    case 'quoteAgain':if(sheet.open)return reloadOpening(Number(v));break;
+    case 'unlockPlot':
+        if(sheet.open&&opening?.view===state&&opening.args.plot===Number(v)&&opening.args.accountId===account.id)
+            return run(a,opening.args);
+        break;
+    case 'chooseHelper':return chooseHelper(p);
+    case 'placeAt':
+        if(sheet.open&&extension(plot)&&Object.hasOwn(members,v)&&!assigned(v))return run(a,{plot,member:v});
+        break;
     case 'preview':preview=v;plotAt(plot);break;
     case 'target':draft=v;render();$('#recipe').focus();break;
     case 'source':
@@ -1466,7 +1716,8 @@ function act(el) {
         draft=v;render();break;
     case 'select':return run('select',{plot,recipe:$('#recipe').value});
     case 'activate':return run(a,{plot});
-    case 'place':case 'release':return run(a,{member:p.member});
+    case 'place':return run(a,{member:p.member});
+    case 'release':return run(a,{member:p.helper});
     case 'draw':return run(a,{plot,slot:state.board.indexOf(null)});
     case 'cell':clickCell(Number(v));break;
     case 'merge':case 'mealMerge':{
@@ -1520,7 +1771,11 @@ function act(el) {
     case 'completion':return completion(v);
     }
 }
-document.addEventListener('change',e=>{if(e.target.id==='recipe')draft=e.target.value;});
+document.addEventListener('change',e=>{
+    if(e.target.id!=='recipe'||e.target.disabled)return;
+    draft=e.target.value;
+    $('[data-action=select]').disabled=!catalog.has(draft);
+});
 document.addEventListener('click',e=>{
     if(e.target.closest('#makeup-shop')){
         if(!sheet.open||busy||!makeupDialog||makeupDialog.enough!==false){e.preventDefault();return;}
@@ -1563,7 +1818,7 @@ app.addEventListener('click',e=>{if(clickedAfterDrag){clickedAfterDrag=false;e.p
 sheet.addEventListener('cancel',e=>{if(busy&&makeupDialog)e.preventDefault();});
 sheet.addEventListener('close',()=>{
     if(sheet.open)return;
-    makeupDialog=null;rewardDialog=null;
+    makeupDialog=null;rewardDialog=null;opening=null;
     concealBook();
     bookView=null;
     lastFocus?.focus?.({preventScroll:true});
