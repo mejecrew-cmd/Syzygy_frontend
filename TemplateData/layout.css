@@ -149,3 +149,29 @@ body {
 @media (max-width: calc(56.25vh + 120px)) {
   #fullscreen { display: none; }
 }
+
+#web-billing-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  z-index: 10;
+  box-shadow: 0 0 0 100vmax #000b;
+  box-sizing: border-box;
+  width: min(520px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  border: 0;
+  border-radius: 12px;
+  padding: 20px;
+  color: #202632;
+  background: white;
+  font: 15px/1.5 sans-serif;
+}
+#web-billing-dialog h2 { margin-top: 0; font-size: 20px; }
+#web-billing-status { overflow-wrap: anywhere; }
+.web-billing-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.web-billing-actions button { padding: 10px 18px; border: 1px solid #cbd5e1; border-radius: 6px; cursor: pointer; }
+#web-billing-pay { background: #275cbd; color: white; border-color: #275cbd; }
+#web-billing-pay:disabled { opacity: .5; cursor: default; }

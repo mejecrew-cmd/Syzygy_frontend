@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <title>UNIZ WORLD</title>
+  <meta name="referrer" content="no-referrer">
+  <script src="TemplateData/web-billing.js"></script>
   <link rel="stylesheet" href="TemplateData/layout.css">
 </head>
 <body>
@@ -59,6 +61,17 @@
       </svg>
     </button>
   </div>
+  <dialog id="web-billing-dialog" aria-labelledby="web-billing-title">
+    <h2 id="web-billing-title">웹 테스트 결제</h2>
+    <p id="web-billing-order"></p>
+    <p id="web-billing-status" role="status" aria-live="polite"></p>
+    <div id="web-billing-methods"></div>
+    <div id="web-billing-agreement"></div>
+    <div class="web-billing-actions">
+      <button id="web-billing-close" type="button">닫기</button>
+      <button id="web-billing-pay" type="button" disabled>결제하기</button>
+    </div>
+  </dialog>
   <script>
     // A110/A111: only the pre-login WebGL shell owns these states.
     const canvas = document.getElementById('unity-canvas');
@@ -233,6 +246,7 @@
           productName: "UNIZ WORLD",
           productVersion: "1.0",
           matchWebGLToCanvasSize: true,
+          autoSyncPersistentDataPath: true,
           showBanner
         }, progress);
         if (state !== 'loading') {

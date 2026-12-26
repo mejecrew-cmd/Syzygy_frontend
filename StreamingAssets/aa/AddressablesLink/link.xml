@@ -21,6 +21,7 @@
     <type fullname="MergeIt.Core.MVP.ListViewBase`2" preserve="nothing" serialized="true" />
   </assembly>
   <assembly fullname="MergeIt.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="MergeIt.Game.Effects.Configs.MoveEffectConfig" preserve="all" />
     <type fullname="MergeIt.Game.Field.FieldCellComponent" preserve="all" />
     <type fullname="MergeIt.Game.Field.FieldView" preserve="all" />
     <type fullname="MergeIt.Game.HUD.CooldownSkipHudVisibility" preserve="all" />
@@ -36,6 +37,9 @@
     <type fullname="MergeIt.Game.RewardDisplay.RewardIconCatalog" preserve="all" />
     <type fullname="MergeIt.Game.RewardDisplay.RewardItemView" preserve="all" />
     <type fullname="MergeIt.Game.RewardDisplay.RewardListView" preserve="all" />
+    <type fullname="MergeIt.Game.SimpleMergeGameMode.SimpleMergeCellView" preserve="all" />
+    <type fullname="MergeIt.Game.SimpleMergeGameMode.SimpleMergeGameMode" preserve="all" />
+    <type fullname="MergeIt.Game.SimpleMergeGameMode.SimpleMergeView" preserve="all" />
     <type fullname="MergeIt.Game.TopPanel.ScrollInteractionState" preserve="all" />
     <type fullname="MergeIt.Game.UI.ContentLaunchButton" preserve="all" />
     <type fullname="MergeIt.Game.UI.Cutscene.Timeline.CutsceneColorClip" preserve="all" />
@@ -66,6 +70,7 @@
     <type fullname="MergeIt.Game.UI.InventoryPanel.ElementInventoryPanelComponent" preserve="all" />
     <type fullname="MergeIt.Game.UI.LobbyPanel" preserve="all" />
     <type fullname="MergeIt.Game.UI.LogoPanel" preserve="all" />
+    <type fullname="MergeIt.Game.UI.ParentCanvasTMPDropdown" preserve="all" />
     <type fullname="MergeIt.Game.UI.StageButtonView" preserve="all" />
     <type fullname="MergeIt.Game.UI.StageEvolutionStepView" preserve="all" />
     <type fullname="MergeIt.Game.UI.StageSelectPanel" preserve="all" />
@@ -133,6 +138,11 @@
     <type fullname="MergeIt.Game.WorldArea.WorldCameraViewportFitter" preserve="all" />
     <type fullname="MergeIt.Game.WorldArea.WorldMealTable" preserve="all" />
     <type fullname="MergeIt.Game.WorldArea.WorldObjectButton" preserve="all" />
+    <type fullname="MergeIt.Game.RewardDisplay.RewardIconCatalog/Entry" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.SimpleMergeGameMode.SimpleMergeRecipe" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.SimpleMergeGameMode.SimpleMergeStep" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.SimpleMergeGameMode.SimpleMergeTargetStage" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.SimpleMergeGameMode.SimpleMergeView/FingerAnimationSettings" preserve="nothing" serialized="true" />
     <type fullname="MergeIt.Game.WorldArea.WorldAreaCameraSettings" preserve="nothing" serialized="true" />
     <type fullname="MergeIt.Game.WorldArea.HouseDollyFloors/CameraSettings" preserve="nothing" serialized="true" />
     <type fullname="MergeIt.Game.WorldArea.HouseDollyFloors/View" preserve="nothing" serialized="true" />
@@ -157,6 +167,21 @@
   <assembly fullname="Unity.Addressables, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null" preserve="all">
     <type fullname="UnityEngine.AddressableAssets.Addressables" preserve="all" />
   </assembly>
+  <assembly fullname="Unity.Localization, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
+    <type fullname="UnityEngine.Localization.Locale" preserve="all" />
+    <type fullname="UnityEngine.Localization.Tables.SharedTableData" preserve="all" />
+    <type fullname="UnityEngine.Localization.Tables.StringTable" preserve="all" />
+    <type fullname="UnityEngine.Localization.LocaleIdentifier" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Localization.Metadata.MetadataCollection" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Localization.Tables.TableEntryData" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Localization.Events.UnityEventString" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Localization.LocalizedString" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Localization.Tables.TableEntryReference" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Localization.Tables.TableReference" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Localization.Metadata.FallbackLocale" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Localization.Tables.DistributedUIDGenerator" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Localization.Tables.SharedTableData/SharedTableEntry" preserve="nothing" serialized="true" />
+  </assembly>
   <assembly fullname="Unity.RenderPipelines.Universal.2D.Runtime, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
     <type fullname="UnityEngine.Rendering.Universal.Light2D" preserve="all" />
   </assembly>
@@ -168,18 +193,23 @@
   </assembly>
   <assembly fullname="Unity.TextMeshPro, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
     <type fullname="TMPro.TextMeshProUGUI" preserve="all" />
-    <type fullname="TMPro.TMP_Dropdown" preserve="all" />
     <type fullname="TMPro.TMP_FontAsset" preserve="all" />
+    <type fullname="TMPro.TMP_InputField" preserve="all" />
     <type fullname="TMPro.VertexGradient" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_Dropdown/DropdownEvent" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_Dropdown/OptionData" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_Dropdown/OptionDataList" preserve="nothing" serialized="true" />
     <type fullname="TMPro.FaceInfo_Legacy" preserve="nothing" serialized="true" />
     <type fullname="TMPro.FontAssetCreationSettings" preserve="nothing" serialized="true" />
     <type fullname="TMPro.KerningTable" preserve="nothing" serialized="true" />
     <type fullname="TMPro.TMP_FontFeatureTable" preserve="nothing" serialized="true" />
     <type fullname="TMPro.TMP_FontWeightPair" preserve="nothing" serialized="true" />
-    <type fullname="TMPro.TMP_Dropdown/DropdownEvent" preserve="nothing" serialized="true" />
-    <type fullname="TMPro.TMP_Dropdown/OptionData" preserve="nothing" serialized="true" />
-    <type fullname="TMPro.TMP_Dropdown/OptionDataList" preserve="nothing" serialized="true" />
     <type fullname="TMPro.LigatureSubstitutionRecord" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_InputField/OnChangeEvent" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_InputField/SelectionEvent" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_InputField/SubmitEvent" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_InputField/TextSelectionEvent" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_InputField/TouchScreenKeyboardEvent" preserve="nothing" serialized="true" />
   </assembly>
   <assembly fullname="Unity.Timeline, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null">
     <type fullname="UnityEngine.Timeline.GroupTrack" preserve="all" />
@@ -191,7 +221,6 @@
   </assembly>
   <assembly fullname="UnityEngine.AudioModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
     <type fullname="UnityEngine.AudioClip" preserve="all" />
-    <type fullname="UnityEngine.AudioSource" preserve="all" />
   </assembly>
   <assembly fullname="UnityEngine.CoreModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
     <type fullname="UnityEngine.GameObject" preserve="all" />
@@ -209,9 +238,9 @@
     <type fullname="UnityEngine.Transform" preserve="all" />
     <type fullname="UnityEngine.Events.PersistentCallGroup" preserve="nothing" serialized="true" />
     <type fullname="UnityEngine.RectOffset" preserve="nothing" serialized="true" />
-    <type fullname="UnityEngine.Events.UnityEvent" preserve="nothing" serialized="true" />
     <type fullname="UnityEngine.Events.ArgumentCache" preserve="nothing" serialized="true" />
     <type fullname="UnityEngine.Events.PersistentListenerMode" preserve="nothing" serialized="true" />
+    <type fullname="UnityEngine.Events.UnityEvent" preserve="nothing" serialized="true" />
   </assembly>
   <assembly fullname="UnityEngine.DirectorModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
     <type fullname="UnityEngine.Playables.PlayableDirector" preserve="all" />
@@ -291,12 +320,6 @@
   </assembly>
   <assembly fullname="UnityEngine.VideoModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
     <type fullname="UnityEngine.Video.VideoPlayer" preserve="all" />
-  </assembly>
-  <assembly fullname="Unity.Localization">
-    <type fullname="UnityEngine.Localization.Events.UnityEventString" preserve="nothing" serialized="true" />
-    <type fullname="UnityEngine.Localization.LocalizedString" preserve="nothing" serialized="true" />
-    <type fullname="UnityEngine.Localization.Tables.TableEntryReference" preserve="nothing" serialized="true" />
-    <type fullname="UnityEngine.Localization.Tables.TableReference" preserve="nothing" serialized="true" />
   </assembly>
   <assembly fullname="UnityEngine.TextCoreFontEngineModule">
     <type fullname="UnityEngine.TextCore.FaceInfo" preserve="nothing" serialized="true" />
