@@ -15,11 +15,45 @@ const icon = key => `<svg aria-hidden="true" class="icon"><use href="#${key}"/><
 const reviewMode=local && new URLSearchParams(location.search).get('art')==='review';
 let pictures=null;
 const unavailable=new Set();
-const stageName=id=>pictures?.get(id)?.name;
+// C04 · Recipe stages and first servings are separate authenticated facts.
+// Never infer a discovery from a recipe title, a later level, local art or a board cell.
+let book=null;
+const bookArt=local && new URLSearchParams(location.search).get('art')==='book';
+function readBook(meal){
+    const value=meal?.book;
+    if(!value||value.version!==1||catalog.size!==100||steps.size!==284||
+       !Array.isArray(value.discovered)||!Array.isArray(value.cards)||
+       value.discovered.length>steps.size||value.cards.length>catalog.size||
+       !value.names||typeof value.names!=='object'||Array.isArray(value.names)||
+       Object.keys(value.names).length!==value.discovered.length)return null;
+    for(const r of catalog.values()){
+        if(!/^R[0-9]{3}$/.test(r.id)||r.id==='R000'||!Object.hasOwn(members,r.member)||
+            !Number.isInteger(r.level)||r.level<1||r.level>5||r.steps.some((key,i)=>key!==r.id+'_L'+i))return null;
+    }
+    const names=new Map(),cards=new Map();
+    for(const id of value.discovered){
+        if(!steps.has(id)||names.has(id)||!Object.hasOwn(value.names,id))return null;
+        const name=value.names[id];
+        if(typeof name!=='string'||!name.trim()||name.length>100)return null;
+        names.set(id,name);
+    }
+    for(const card of value.cards){
+        const r=catalog.get(card?.recipeId);
+        if(!r||card.id!=='FOOD_'+r.id||cards.has(r.id)||!names.has(r.steps.at(-1))||
+            typeof card.mealId!=='string'||!/^\d{4}-\d{2}-\d{2}:(breakfast|lunch|dinner)$/.test(card.mealId))return null;
+        const date=card.mealId.split(':')[0],at=Date.parse(date+'T00:00:00Z');
+        if(!Number.isFinite(at)||new Date(at).toISOString().slice(0,10)!==date)return null;
+        cards.set(r.id,card);
+    }
+    return {names,cards};
+}
+const discovered=id=>book?.names.get(id);
+const discoveredCount=r=>r.steps.filter(id=>discovered(id)).length;
+const stageName=id=>reviewMode?pictures?.get(id)?.name:discovered(id);
 function tile(id,fallback){
     const entry=pictures?.get(id);
-    if(!entry||unavailable.has(id))return fallback;
-    return `<img class="foodTile" alt="${esc(entry.name)}" src="./review-tiles/${entry.file}" draggable="false" data-stage="${id}">`;
+    if(!entry||unavailable.has(id)||(!reviewMode&&!discovered(id)))return fallback;
+    return `<img class="foodTile" alt="${esc(discovered(id)??entry.name)}" src="./review-tiles/${entry.file}" draggable="false" data-stage="${id}">`;
 }
 document.addEventListener('error',e=>{
     const img=e.target;
@@ -32,14 +66,14 @@ document.addEventListener('error',e=>{
     toast('그림을 불러오지 못해 재료명으로 표시했어요.');
 },true);
 async function loadPictures(){
-    if(!reviewMode||pictures)return;
+    if((!reviewMode&&!bookArt)||pictures)return;
     try{
-        const data=await request(null,'./review-tiles/index.json');
+        const data=await request(null,bookArt?'./review-tiles/book.json':'./review-tiles/index.json');
         const valid=new Map();
         for(const [id,{r}] of steps){
             const x=data[id];
             if(!/^R\d{3}_L[0-5]$/.test(id)||!x||x.recipe!==r.id||x.material!==r.material||
-                typeof x.name!=='string'||!x.name.trim()||![id+'.png',id+'.jpg'].includes(x.file))throw new Error('ART');
+                (bookArt?Object.hasOwn(x,'name'):typeof x.name!=='string'||!x.name.trim())||![id+'.png',id+'.jpg'].includes(x.file))throw new Error('ART');
             valid.set(id,x);
         }
         if(!valid.size||valid.size!==Object.keys(data).length)throw new Error('ART');
@@ -138,7 +172,7 @@ function toast(text) {
 }
 function popup(title,html) {
     dismissSpeech();
-    lastFocus=document.activeElement;
+    if(!sheet.open)lastFocus=document.activeElement;
     $('#sheet-body').innerHTML=`<div class="row"><h2 id="sheet-title">${esc(title)}</h2>${button('dismiss','닫기')}</div>${html}`;
     if(!sheet.open)sheet.showModal();
 }
@@ -160,6 +194,7 @@ function forget(){
     changed();checked=-1;account=null;unconfirmed=null;state=null;agenda=null;
     opened.clear();current='';owner='';selected=null;draft='';preview='';plot=1;page='garden';
     chosenDay='';showDates=false;drag=null;lastFocus=null;
+    book=null;bookView=null;
     catalog.clear();material.clear();steps.clear();pictures=null;unavailable.clear();
     clearTimeout(timer);$('#toast').textContent='';$('#sheet-body').textContent='';
 }
@@ -240,6 +275,7 @@ function absorb(next,entry=null){
     }
     if(reply?.tabId!==undefined)throw new Error('OFFLINE');
     state=next;
+    book=readBook(next.meal);
     if(['mealLeave','mealFinish'].includes(command?.action)){
         opened.delete(command.mealId);
         current='';owner='';
@@ -329,6 +365,7 @@ async function reconcile(onExit=false){
 }
 async function run(action='',args={},automatic=false){
     if(busy||hidden||(action&&(!state||blocked||unconfirmed)))return;
+    const previousBook=book;
     const requestGeneration=generation;
     const restore=automatic?keepAgendaPosition():null;
     const focus=document.activeElement?.dataset?.action,value=document.activeElement?.dataset?.value;
@@ -372,7 +409,10 @@ async function run(action='',args={},automatic=false){
                 select:gardenPlot().nextRecipe?'다음 생산 재료를 예약했어요.':'재배 재료를 정했어요.',
                 harvest:'재료를 수확했어요. 수령하면 재료함에 담겨요.',claim:'재료함에 담았어요.',
                 mealSwap:'교체한 주문과 재료함을 확인해 주세요.',mealLeave:'식탁에서 나왔어요.',mealPlate:'한 접시를 올렸어요.'}[action];
-            if(text)toast(text);
+            const found=previousBook&&book&&['mealMerge','mealSupply'].includes(action)?
+                [...book.names].filter(([id])=>!previousBook.names.has(id)):[];
+            if(found.length===1)toast('새 단계 발견 · '+found[0][1]);
+            else if(text)toast(text);
             if(action==='place'&&requestGeneration===generation)speak();
             if(action==='mealFinish'&&state.mealResult?.completed)completion(state.mealResult.mealId);
         }catch(e){
@@ -616,7 +656,7 @@ function mealList(){
     }).join('');
     const older=state.meal.boards.filter(b=>opened.has(b.mealId)&&!state.meal.windows.some(w=>w.mealId===b.mealId));
     const past=state.meal.results;
-    return `<div class="row intro"><h2>무엇을 준비할까요?</h2><small>입장 후 주문을 바꿀 수 있어요.</small></div>
+    return `<div class="row intro book-intro"><h2>무엇을 준비할까요?</h2>${button('openBook','레시피북','','mint')}</div><p class="book-tips">입장 후 주문을 바꿀 수 있어요.</p>
     ${older.map(b=>button('resume',`${b.day} ${times[b.slot]} 계속 준비하기`,b.mealId,'mint')).join('')}
     <div class="windows">${wins}</div>${past.length?`<section class="panel history"><h2>식사 기록</h2>${past.slice().reverse().map(r=>`<div class="row"><span>${r.day} · ${times[r.slot]}</span>${button('completion',r.completed?'함께 먹기 완료':'마감 정리',r.mealId,'link')}</div>`).join('')}</section>`:''}`;
 }
@@ -640,7 +680,7 @@ function mealPanel(){
     <div class="row"><h2>오늘의 주문</h2><span class="tag">${served} / ${b.orders.length}접시</span></div>
     ${total(b.reservedDishes)?`<small class="note">조리 공간을 위해 남은 완성품 ${total(b.reservedDishes)}개를 이 식사판에 따로 두었어요. 식사가 끝나면 재료함으로 돌아가요.</small>`:''}
     <div class="orders">${orderButtons(b)}</div>
-    <div class="row"><h3>${esc(r.name)}</h3>${button('recipeInfo','레시피','','link')}</div>
+    <div class="row"><h3>${esc(r.name)}</h3>${button('recipeInfo',bookProgress(r.id),'','link')}</div>
     <div class="steps">${r.steps.map((s,i)=>`<span class="${b.cells.includes(s)?'on':''}">${i}단계 <b>${b.cells.filter(id=>id===s).length}</b></span>`).join('')}</div>
     ${held?`<div class="tools">${held}</div>`:''}
     ${wait?`<div class="row"><small>첫 재료가 떨어졌어요.</small>${button('source','텃밭 보기',r.id,'link')}</div>`:''}
@@ -921,7 +961,7 @@ function render(){
     const nav=button('tab',icon('sprout')+'텃밭','garden','',true,`aria-pressed="${garden()}"`)+button('tab',icon('dish')+'식사 준비','meal','',true,`aria-pressed="${page==='meal'}"`)+
         button('tab',icon('sun')+'일과','day','',true,`aria-pressed="${page==='day'}"`);
     app.innerHTML=`<div class="bar"><nav aria-label="플레이 모드">${nav}</nav><small>누적 수령 ${state.harvested}개</small></div>`+
-      (reviewMode?`<p class="review">${pictures?'원장 그림 검수 중 · 출시 미승인':'원장 그림 연결 실패 · 기본 도형 표시'}</p>`:'')+
+      (reviewMode||bookArt?`<p class="review">${pictures?'원장 그림 검수 중 · 출시 미승인':'원장 그림 연결 실패 · 기본 도형 표시'}</p>`:'')+
       (diaryMode&&page==='day'?'<section class="panel"><a href="/diary-lab/">별빛 다이어리 · 잠자리 이야기 읽기</a></section>':'')+
       (page==='day'?dayPanel():garden()?gardenPanel():board()?mealPanel():mealList());
     app.dataset.revision=state.revision;app.dataset.screen=page==='day'?'day':garden()?'C095':board()?'C021':'C025';
@@ -937,16 +977,111 @@ function stock(){
 function completion(id){
     const r=state.meal.results.find(r=>r.mealId===id);
     if(!r)return;
+    const cards=firstServings(r);
+    const meals=cards?r.recipes.filter(id=>!r.grantedCardIds.includes(book.cards.get(id)?.id)):r.recipes;
     popup(r.completed?'함께 잘 먹었어요!':'이번 준비를 마쳤어요',`<div class="feature">${icon(r.completed?'dish':'basket')}<div><strong>${r.day} ${times[r.slot]}</strong>
     <p>${r.completed?'함께 먹기 완료':'상차림 미완료'}</p></div></div>
-    ${r.recipes.map(k=>`<div class="row line"><span>${esc(who(catalog.get(k)?.member))}</span><strong>${esc(food(k))}</strong></div>`).join('')}
+    ${meals.map(k=>`<div class="row line"><span>${esc(who(catalog.get(k)?.member))}</span><strong>${esc(food(k))}</strong></div>`).join('')}
+    ${cards}
     <p>남은 재료와 요리 조각은 재료함에서 확인할 수 있어요.</p>${button('stock','재료함 보기','','primary full')}`);
 }
-function recipeInfo(){
-    const r=catalog.get(order().recipeId);
-    popup(`${who(owner)}의 주문`, `<h3>${esc(r.name)}</h3><p>같은 요리의 같은 단계 2개를 합쳐 다음 단계로 만드세요. 마지막 단계가 되면 접시에 올릴 수 있어요.</p>
-    ${r.steps.map((id,i)=>`<div class="row line">${tile(id,'')}<span>${esc(stageName(id)??(i===r.level?'완성':i?'중간':'첫 재료'))} · ${i}단계</span> <b>작업대 ${cells().filter(x=>x===id).length}개</b></div>`).join('')}`);
+const bookLimit=5;
+let bookView=null;
+function openBook(id='',filter='all'){
+    if(!book)return popup('레시피북','<p>발견 기록을 확인하지 못했어요. 창을 닫고 새로고침해 주세요.</p>');
+    const index=id?[...catalog.keys()].indexOf(id):-1;
+    bookView={index:Math.max(0,Math.floor(index/bookLimit)),member:'',filter};
+    if(index>=0)recipeInfo(id);
+    else bookList();
 }
+function bookDialog(title,body){
+    popup(title,'<div class="cookbook">'+body+'</div>');
+    sheet.scrollTop=0;
+    $('#sheet-title').tabIndex=-1;
+    $('#sheet-title').focus({preventScroll:true});
+}
+function recipeTitle(r){
+    return discovered(r.steps.at(-1))||who(r.member)+'의 요리 '+r.id.slice(1);
+}
+function bookArtTile(r){
+    const id=r.steps.at(-1);
+    return discovered(id)?tile(id,icon('dish')):'<span class="unknown" aria-label="미발견">?</span>';
+}
+function bookList(focus=''){
+    if(!book||!bookView)return;
+    const {member:memberId,filter}=bookView;
+    const recipes=[...catalog.values()].filter(r=>{
+        if(memberId&&r.member!==memberId)return false;
+        if(filter==='cards')return book.cards.has(r.id);
+        if(filter==='missing')return discoveredCount(r)<r.steps.length;
+        if(filter==='discovered')return discoveredCount(r)>0;
+        return true;
+    });
+    const last=Math.max(0,Math.ceil(recipes.length/bookLimit)-1);
+    const index=bookView.index=Math.max(0,Math.min(last,bookView.index));
+    function segment(action,title,items,chosen){
+        return '<div class="book-segment" role="group" aria-label="'+title+'">'+
+            items.map(([id,text])=>button(action,esc(text),id,'',true,'aria-pressed="'+(chosen===id)+'"')).join('')+'</div>';
+    }
+    const status=[['all','전체'],['discovered','발견'],['missing','미완성'],['cards','카드']];
+    const limits=[['','모두'],...Object.keys(members).map(k=>[k,who(k)])];
+    const list=recipes.slice(index*bookLimit,(index+1)*bookLimit).map(r=>{
+        const count=discoveredCount(r),owned=book.cards.has(r.id);
+        const points=r.steps.map(key=>'<i class="'+(discovered(key)?'known':'')+'"></i>').join('');
+        return button('bookDetail',bookArtTile(r)+'<span><b>'+esc(recipeTitle(r))+'</b><small>'+
+            esc(who(r.member))+' · '+count+'/'+r.steps.length+'단계 발견</small><span class="book-track" aria-hidden="true">'+points+'</span></span>'+
+            '<span class="book-chip">'+(owned?'첫 대접':count===r.steps.length?'완성':'보기')+'</span>',r.id,'book-entry'+(owned?' owned':''));
+    }).join('');
+    bookDialog('레시피북','<div class="book-metrics"><span>발견 단계 <b>'+book.names.size+' / '+steps.size+
+        '</b></span><span>요리 카드 <b>'+book.cards.size+' / '+catalog.size+'</b></span></div>'+
+        segment('bookFilter','발견 상태',status,filter)+segment('bookMember','멤버',limits,memberId)+
+        '<div class="book-nav">'+button('bookPage','이전',index-1,'',index>0)+
+        '<small role="status">'+recipes.length+'종 · '+(index+1)+' / '+(last+1)+'</small>'+
+        button('bookPage','다음',index+1,'',index<last)+'</div>'+
+        (list||'<p class="lesson">'+(filter==='cards'?'처음 대접한 요리가 카드로 남아요.':'이 조건에 맞는 요리가 없어요.')+'</p>'));
+    if(focus)sheet.querySelector('[data-action="'+focus+'"][aria-pressed=true]')?.focus({preventScroll:true});
+}
+function recipeInfo(id){
+    const r=catalog.get(id);
+    if(!book||!bookView||!r)return;
+    const card=book.cards.get(id),showCells=page==='meal'&&!!board();
+    const [date,slot]=card?card.mealId.split(':'):[];
+    const detail=r.steps.map((key,i)=>{
+        const label=discovered(key),count=showCells?cells().filter(x=>x===key).length:0;
+        const symbol=label?tile(key,icon(i===r.level?'dish':i?'sprout':'seed')):'<span class="unknown" aria-label="미발견">?</span>';
+        return '<li class="'+(label?'found':'locked')+'">'+symbol+'<span><small>'+i+'단계'+(i===r.level?' · 완성':'')+
+            '</small><b>'+esc(label||'미발견')+'</b></span>'+(label&&showCells?'<small>작업대 '+count+'개</small>':'')+'</li>';
+    }).join('');
+    bookDialog('레시피북','<div class="book-heading">'+button('bookBack','목록')+'<small>'+esc(who(r.member))+' · '+
+        discoveredCount(r)+' / '+r.steps.length+'단계 발견</small></div>'+
+        '<section class="book-cover'+(card?' owned':'')+'">'+bookArtTile(r)+'<div><h3>'+esc(recipeTitle(r))+'</h3>'+
+        (card?'<b>첫 대접 카드</b><small>'+esc(date)+' '+times[slot]+'</small>':'<small>처음 대접하면 요리 카드가 열려요.</small>')+
+        '</div></section><ol class="book-path">'+detail+'</ol>'+
+        '<p class="book-rule">같은 단계의 같은 조각 두 개를 합쳐요. 처음 얻은 단계를 여기서 다시 볼 수 있어요.</p>');
+}
+function bookProgress(id){
+    const r=catalog.get(id);
+    return book&&r?'레시피북 · '+discoveredCount(r)+'/'+r.steps.length:'레시피북';
+}
+function firstServings(result){
+    const ids=result.grantedCardIds;
+    if(!book||!result.completed||!Array.isArray(ids)||ids.length===0||new Set(ids).size!==ids.length)return '';
+    const first=result.recipes.map(id=>book.cards.get(id)).filter(c=>c&&c.mealId===result.mealId&&ids.includes(c.id));
+    if(first.length!==ids.length)return '';
+    return '<section class="first-servings"><h3>첫 대접 카드 '+first.length+'장</h3><div>'+
+        first.map(c=>button('firstCard',bookArtTile(catalog.get(c.recipeId))+'<small>'+esc(who(catalog.get(c.recipeId).member))+'</small><span>'+esc(recipeTitle(catalog.get(c.recipeId)))+'</span>',c.recipeId)).join('')+
+        '</div><small>카드를 누르면 발견한 단계를 볼 수 있어요.</small></section>';
+}
+function concealBook(){
+    if(!sheet.querySelector('.cookbook,.first-servings'))return;
+    bookView=null;
+    if(sheet.open)sheet.close();
+    $('#sheet-body').replaceChildren();
+}
+window.addEventListener('storage',concealBook);
+window.addEventListener('blur',concealBook);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)concealBook();});
+window.addEventListener('pagehide',concealBook);
 function switchMeal(id){
     if(!opened.has(id))return;
     current=id;page='meal';owner=board().orders.find(o=>!o.plated)?.member??board().orders[0].member;
@@ -1030,7 +1165,23 @@ function act(el) {
         <p>남은 합성 ${s.remainingMerges}회 · 필요한 자리 ${s.requiredCells}칸</p><p>기존 주문의 조각은 재료함으로 돌아가고, 원래 주문은 내일 같은 끼니에 나와요.</p>
         ${button('mealSwap','이 메뉴로 교체',s.recipeId,'primary full')}`);}
     case 'mealSwap':return mealAction(a,{member:owner,recipeId:v});
-    case 'recipeInfo':return recipeInfo();
+    case 'recipeInfo': case 'openBook': case 'firstCard':
+        if(checked!==generation){
+            if(sheet.open)sheet.close();
+            toast('현재 계정을 다시 확인할게요. 확인 후 레시피북을 열어 주세요.');
+            return run();
+        }
+        return openBook(a==='recipeInfo'?order()?.recipeId:a==='firstCard'?v:'');
+    case 'bookDetail':if(bookView&&catalog.has(v))recipeInfo(v);break;
+    case 'bookBack':if(bookView)bookList();break;
+    case 'bookFilter': case 'bookMember': case 'bookPage':
+        if(!bookView)return;
+        if(a==='bookPage')bookView.index=Number(v);
+        else{
+            bookView[a==='bookFilter'?'filter':'member']=v;
+            bookView.index=0;
+        }
+        return bookList(a);
     case 'completion':return completion(v);
     }
 }
@@ -1068,7 +1219,12 @@ function endPointer(e){
 app.addEventListener('pointerup',endPointer);
 app.addEventListener('pointercancel',endPointer);
 app.addEventListener('click',e=>{if(clickedAfterDrag){clickedAfterDrag=false;e.preventDefault();e.stopPropagation();}},true);
-sheet.addEventListener('close',()=>lastFocus?.focus?.({preventScroll:true}));
+sheet.addEventListener('close',()=>{
+    if(sheet.open)return;
+    concealBook();
+    bookView=null;
+    lastFocus?.focus?.({preventScroll:true});
+});
 if(speechMode)loadSpeech().then(()=>run());
 else if(local)run();else{fail('BLOCKED');lock(false);}
 })();
