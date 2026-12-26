@@ -130,6 +130,7 @@
     <type fullname="MergeIt.Game.WorldArea.RoomDecoItemCell" preserve="all" />
     <type fullname="MergeIt.Game.WorldArea.RoomDecoPanel" preserve="all" />
     <type fullname="MergeIt.Game.WorldArea.RoomDecoPointerSurface" preserve="all" />
+    <type fullname="MergeIt.Game.WorldArea.RoomTileGraphic" preserve="all" />
     <type fullname="MergeIt.Game.WorldArea.WorldAreaAmbientMotion" preserve="all" />
     <type fullname="MergeIt.Game.WorldArea.WorldAreaController" preserve="all" />
     <type fullname="MergeIt.Game.WorldArea.WorldAreaDoorFeedback" preserve="all" />
@@ -154,6 +155,8 @@
     <type fullname="MergeIt.Game.Windows.Dialogue.DialogueWindow/NNormalTypeSetting" preserve="nothing" serialized="true" />
     <type fullname="MergeIt.Game.Windows.CharacterOutfit.CastMemberArt" preserve="nothing" serialized="true" />
     <type fullname="MergeIt.Game.UI.WakeUpPopup" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.WorldArea.RoomStudioElement" preserve="nothing" serialized="true" />
+    <type fullname="MergeIt.Game.WorldArea.RoomStudioWidgets" preserve="nothing" serialized="true" />
   </assembly>
   <assembly fullname="MergeIt.Utils, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
     <type fullname="MergeIt.Core.Helpers.SlicedFilledImage" preserve="all" />
@@ -197,15 +200,15 @@
     <type fullname="TMPro.TMP_FontAsset" preserve="all" />
     <type fullname="TMPro.TMP_InputField" preserve="all" />
     <type fullname="TMPro.VertexGradient" preserve="nothing" serialized="true" />
-    <type fullname="TMPro.TMP_Dropdown/DropdownEvent" preserve="nothing" serialized="true" />
-    <type fullname="TMPro.TMP_Dropdown/OptionData" preserve="nothing" serialized="true" />
-    <type fullname="TMPro.TMP_Dropdown/OptionDataList" preserve="nothing" serialized="true" />
     <type fullname="TMPro.FaceInfo_Legacy" preserve="nothing" serialized="true" />
     <type fullname="TMPro.FontAssetCreationSettings" preserve="nothing" serialized="true" />
     <type fullname="TMPro.KerningTable" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.LigatureSubstitutionRecord" preserve="nothing" serialized="true" />
     <type fullname="TMPro.TMP_FontFeatureTable" preserve="nothing" serialized="true" />
     <type fullname="TMPro.TMP_FontWeightPair" preserve="nothing" serialized="true" />
-    <type fullname="TMPro.LigatureSubstitutionRecord" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_Dropdown/DropdownEvent" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_Dropdown/OptionData" preserve="nothing" serialized="true" />
+    <type fullname="TMPro.TMP_Dropdown/OptionDataList" preserve="nothing" serialized="true" />
     <type fullname="TMPro.TMP_InputField/OnChangeEvent" preserve="nothing" serialized="true" />
     <type fullname="TMPro.TMP_InputField/SelectionEvent" preserve="nothing" serialized="true" />
     <type fullname="TMPro.TMP_InputField/SubmitEvent" preserve="nothing" serialized="true" />
