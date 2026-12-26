@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="qa-session" content="__QA_SESSION__">
+<meta name="robots" content="noindex,nofollow">
+<title>재화 조정 · 유니즈 검수실</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./ledger.css">
+<script defer src="./ledger.js"></script>
+</head>
+<body>
+<header class="top"><div class="wrap head">
+<div class="brand"><svg aria-hidden="true" viewBox="0 0 44 44"><path fill="#294591" d="M10 2h24q8 0 8 8v24q0 8-8 8H10q-8 0-8-8V10q0-8 8-8"/><path fill="#ffdf97" d="M8 18l7-8h14l7 8-14 16Z"/><path fill="none" stroke="#294591" stroke-width="1.5" stroke-linejoin="round" d="m8 18 28 0m-14 16-6-16 6-8 6 8-6 16"/></svg>유니즈 검수실</div>
+<span class="tag">로컬 전용 · 가상 계정</span>
+</div></header>
+<main class="wrap" id="app" aria-busy="true">
+<div class="intro"><div><h1>재화 조정</h1><p>신청·검토·승인 절차와 담당자 한 명이 처리하는 회수를 연습합니다.</p></div>
+<button id="refresh"><span aria-hidden="true">↻</span> 다시 조회</button></div>
+<section class="roleCard" aria-labelledby="role-label">
+<div><h2 id="role-label">현재 역할</h2><small id="role-id">가상 담당자</small></div>
+<div class="roles">
+<button data-role="submit" aria-pressed="true"><b>1</b> 신청</button>
+<button data-role="review" aria-pressed="false"><b>2</b> 검토</button>
+<button data-role="approve" aria-pressed="false"><b>3</b> 승인</button>
+<button data-role="solo" aria-pressed="false">1인 회수</button>
+</div>
+</section>
+<div id="notice" role="status" aria-live="polite">가상 원장을 불러오는 중입니다.</div>
+<div id="error" role="alert" hidden></div>
+<section class="summary" aria-label="대상 계정과 보유 다이아">
+<div><label for="account">대상 계정</label><select id="account" disabled><option value="A">가상 계정 QA-A</option><option value="B">가상 계정 QA-B</option></select></div>
+<div id="balance"></div>
+</section>
+<div class="workspace">
+<section class="card records" aria-label="거래와 신청 이력">
+<nav class="tabs" aria-label="보여 줄 내역"><button data-tab="transactions">거래</button><button data-tab="cases">신청</button><button data-tab="audit">감사</button></nav>
+<label class="search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/></svg><input id="search" type="search" aria-label="거래 검색" maxlength="60" autocomplete="off" placeholder="거래 번호, 사유, 담당자 검색"></label>
+<div id="list"></div>
+</section>
+<section class="card detail" id="detail" tabindex="-1" aria-label="선택 내역과 조정"></section>
+</div>
+<footer>실제 계정이나 결제와 연결되지 않습니다. 가상 원장은 검수 서버를 종료하면 사라집니다.</footer>
+</main>
+<dialog id="confirm" aria-labelledby="dialog-title"><div id="content"></div></dialog>
+<noscript>검수 화면을 사용하려면 자바스크립트를 켜 주세요.</noscript>
+</body>
+</html>
